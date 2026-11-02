@@ -8,10 +8,13 @@ export function useReviewState(root: string): ReviewState {
   const [state, setState] = useState<ReviewState>(EMPTY)
   useEffect(() => {
     let alive = true
+    let latest = 0
+    setState(EMPTY)
     const load = (): void => {
+      const mine = ++latest
       void window.canonball.getReviewState(root).then(
         (s) => {
-          if (alive) setState(s)
+          if (alive && mine === latest) setState(s)
         },
         () => {}
       )

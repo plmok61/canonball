@@ -30,4 +30,30 @@ describe('useReviewState', () => {
     unmount()
     expect(off).toHaveBeenCalled()
   })
+
+  it('ignores out-of-order responses and resets on root change', async () => {
+    let handler: (e: { kind: 'changed' }) => void = () => {}
+    const resolvers: ((v: unknown) => void)[] = []
+    const getReviewState = vi.fn(() => new Promise((r) => resolvers.push(r)))
+    ;(window as unknown as { canonball: unknown }).canonball = {
+      getReviewState,
+      onReviewEvent: (h: typeof handler) => {
+        handler = h
+        return () => {}
+      }
+    }
+    const { result, rerender } = renderHook(({ root }) => useReviewState(root), { initialProps: { root: '/p' } })
+    act(() => handler({ kind: 'changed' }))
+    await act(async () => {
+      resolvers[1]({ reviews: [], undoable: ['new'] })
+      resolvers[0]({ reviews: [], undoable: ['old'] })
+    })
+    expect(result.current.undoable).toEqual(['new'])
+    rerender({ root: '/q' })
+    expect(result.current.undoable).toEqual([])
+    await act(async () => {
+      resolvers[2]({ reviews: [], undoable: ['q'] })
+    })
+    expect(result.current.undoable).toEqual(['q'])
+  })
 })

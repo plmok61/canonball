@@ -44,4 +44,19 @@ describe('buildReviewDoc', () => {
     expect(texts(doc)).toEqual(['Properties at the top of the file', 'Properties at the top of the file', 'a'])
     expect(marks.map((m) => m.kind)).toEqual(['del', 'add'])
   })
+
+  it('does not drop prose after a top scene break', () => {
+    const base = '---\n\nShe ran.\n\n---\n\nLater.\n'
+    const { doc } = buildReviewDoc({ relPath: 'a.md', kind: 'edit', version: 1, base, spots: [] }, toNodes)
+    expect(texts(doc).join(' ')).toContain('She ran.')
+  })
+
+  it('shows a placeholder when a spot has no nodes', () => {
+    const view: ReviewView = { relPath: 'a.md', kind: 'edit', version: 1, base: 'a\n\n\n\nb\n', spots: [
+      { id: 's0', baseStart: 1, baseEnd: 1, removed: [], added: ['\n'], owners: [] }
+    ] }
+    const { doc, marks } = buildReviewDoc(view, (md) => (md.trim() === '' ? [] : toNodes(md)))
+    expect(texts(doc)).toContain('Change not shown')
+    expect(marks).toEqual([{ node: 1, kind: 'add', spotId: 's0', spotIndex: 0, last: true }])
+  })
 })

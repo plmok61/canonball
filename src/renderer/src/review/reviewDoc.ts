@@ -1,6 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import type { ReviewView } from '../../../shared/reviews'
 import { splitBlocks } from '../../../shared/blocks'
+import { splitFrontMatter } from '../editor/markdown'
 
 export interface ReviewMark {
   node: number
@@ -13,7 +14,12 @@ export interface ReviewMark {
 const FRONT_MATTER_NOTE = 'Properties at the top of the file'
 
 function isFrontMatter(block: string | undefined): boolean {
-  return block !== undefined && block.startsWith('---\n') && splitBlocks(block).length === 1
+  return (
+    block !== undefined &&
+    block.startsWith('---\n') &&
+    splitBlocks(block).length === 1 &&
+    splitFrontMatter(block).frontMatter !== null
+  )
 }
 
 function frontMatterNode(): JSONContent {
@@ -56,7 +62,11 @@ export function buildReviewDoc(
     }
     push(spot.removed, 'del')
     push(spot.added, 'add')
-    if (marks.length > first) marks[marks.length - 1].last = true
+    if (marks.length === first) {
+      marks.push({ node: content.length, kind: 'add', spotId: spot.id, spotIndex, last: false })
+      content.push({ type: 'paragraph', content: [{ type: 'text', text: 'Change not shown' }] })
+    }
+    marks[marks.length - 1].last = true
     at = spot.baseEnd
   })
   unchanged(at, blocks.length)

@@ -29,7 +29,8 @@ export function splitBlocks(md: string): string[] {
 
   if (lines[0] === '---\n') {
     const close = lines.findIndex((l, k) => k > 0 && (l === '---\n' || l === '---'))
-    if (close > 0) {
+    const first = lines.slice(1, Math.max(close, 1)).find((l) => l.trim() !== '')
+    if (close > 0 && first !== undefined && /^[A-Za-z0-9_-]+\s*:/.test(first)) {
       blocks.push(lines.slice(0, close + 1).join(''))
       i = close + 1
     }

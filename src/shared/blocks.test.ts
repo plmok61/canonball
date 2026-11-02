@@ -26,6 +26,18 @@ describe('splitBlocks', () => {
   })
 })
 
+describe('splitBlocks front matter', () => {
+  it('keeps real YAML front matter as one block', () => {
+    expect(splitBlocks('---\ntitle: x\n---\n\nText\n')[0]).toBe('---\ntitle: x\n---\n')
+  })
+  it('does not treat a scene break at the top as front matter', () => {
+    const md = '---\n\nShe ran.\n\n---\n\nLater.\n'
+    const blocks = splitBlocks(md)
+    expect(blocks.join('')).toBe(md)
+    expect(blocks[0]).not.toContain('She ran.')
+  })
+})
+
 describe('findSpots', () => {
   it('groups a run of changed blocks into one spot', () => {
     const base = splitBlocks('a\n\nb\n\nc\n\nd\n')
