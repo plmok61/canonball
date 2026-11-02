@@ -5,8 +5,8 @@ import { isPlainObject } from './adapter'
 import type { ToolCall, ToolResult, ToolSpec } from './adapter'
 import { ProposalError } from './edits'
 import type { EditSpec } from './edits'
-import type { ProposalStore } from './proposals'
-import type { Proposal } from '../../shared/proposals'
+import type { ReviewStore } from './reviews'
+import type { FileChange } from '../../shared/changes'
 
 const READ_CAP = 100_000
 const SUGGESTED =
@@ -104,10 +104,11 @@ function parseEdits(args: Record<string, unknown>): EditSpec[] {
 export function createToolRunner(deps: {
   root: string
   access: AiAccess
-  proposals: ProposalStore
-  onProposal(p: Proposal): void
+  reviews: ReviewStore
+  chatId: string
+  onChange(c: FileChange): void
 }): ToolRunner {
-  const { root, access, proposals, onProposal } = deps
+  const { root, access, reviews, chatId, onChange } = deps
 
   async function execute(call: ToolCall): Promise<string> {
     const { name, args } = call
@@ -128,14 +129,14 @@ export function createToolRunner(deps: {
       }
       case 'propose_edit': {
         const path = str(args, name, 'path')
-        onProposal(await proposals.proposeEdit(root, access, path, parseEdits(args)))
+        onChange(await reviews.proposeEdit(root, access, chatId, path, parseEdits(args)))
         return SUGGESTED
       }
       case 'create_note': {
         let path = str(args, name, 'path')
         const content = str(args, name, 'content')
         if (!path.endsWith('.md')) path += '.md'
-        onProposal(await proposals.proposeCreate(root, access, path, content))
+        onChange(await reviews.proposeCreate(root, access, chatId, path, content))
         return SUGGESTED
       }
       default:

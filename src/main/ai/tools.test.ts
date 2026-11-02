@@ -4,37 +4,39 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAiAccess } from '../aiAccess'
 import { createProject } from '../projectFs'
-import { createProposalStore } from './proposals'
+import { createReviewStore } from './reviews'
 import { createToolRunner, FILE_TOOLS, type ToolRunner } from './tools'
 import type { ToolCall } from './adapter'
-import type { Proposal } from '../../shared/proposals'
+import type { FileChange } from '../../shared/changes'
 
 const TEMPLATE = path.resolve(__dirname, '../../../template')
 
 let tmp: string
 let root: string
-let proposals: Proposal[]
+let changes: FileChange[]
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'canonball-tools-'))
   root = path.join(tmp, 'project')
   await createProject(root, TEMPLATE)
   await fs.writeFile(path.join(root, 'notes/ideas.md'), 'A tidal city.\nA quiet king.\n')
   await fs.writeFile(path.join(root, 'drafts/ch1.md'), 'The rain kept on.\n')
-  proposals = []
+  changes = []
 })
 afterEach(async () => {
   await fs.rm(tmp, { recursive: true, force: true })
 })
 
 const disk = (rel: string): Promise<string> => fs.readFile(path.join(root, rel), 'utf8')
+const CHAT = '11111111-1111-4111-8111-111111111111'
 const call = (name: string, args: Record<string, unknown>): ToolCall => ({ id: 'c1', name, args })
 
 function runner(): ToolRunner {
   return createToolRunner({
     root,
     access: createAiAccess(root),
-    proposals: createProposalStore(),
-    onProposal: (p) => proposals.push(p)
+    reviews: createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } }),
+    chatId: CHAT,
+    onChange: (c) => changes.push(c)
   })
 }
 
@@ -99,9 +101,30 @@ describe('file tools', () => {
       content:
         'Suggested. The writer will see an Accept/Reject card; nothing changes until they accept.'
     })
-    expect(proposals).toHaveLength(1)
-    expect(proposals[0].after).toBe('A tidal city.\nA loud king.\n')
+    expect(changes).toEqual([{ relPath: 'notes/ideas.md', kind: 'edit', status: 'pending' }])
     expect(await disk('notes/ideas.md')).toBe('A tidal city.\nA quiet king.\n')
+  })
+
+  it('propose_edit goes to the review store with the request’s chat id', async () => {
+    const access = createAiAccess(root)
+    const reviews = createReviewStore({
+      events: { changed() {}, fileWritten() {}, chatStatus() {} }
+    })
+    const proposeEdit = vi.spyOn(reviews, 'proposeEdit')
+    const proposeCreate = vi.spyOn(reviews, 'proposeCreate')
+    const r = createToolRunner({
+      root,
+      access,
+      reviews,
+      chatId: CHAT,
+      onChange: (c) => changes.push(c)
+    })
+    const edits = [{ old_text: 'quiet', new_text: 'loud' }]
+    await r.run(call('propose_edit', { path: 'notes/ideas.md', edits }))
+    expect(proposeEdit).toHaveBeenCalledWith(root, access, CHAT, 'notes/ideas.md', edits)
+    expect(changes).toEqual([{ relPath: 'notes/ideas.md', kind: 'edit', status: 'pending' }])
+    await r.run(call('create_note', { path: 'notes/plot', content: 'Beats.' }))
+    expect(proposeCreate).toHaveBeenCalledWith(root, access, CHAT, 'notes/plot.md', 'Beats.')
   })
 
   it('propose_edit on a draft returns the protected error', async () => {
@@ -113,7 +136,7 @@ describe('file tools', () => {
     )
     expect(r.isError).toBe(true)
     expect(r.content).toBe('Error: Protected files are never edited by the AI: drafts/ch1.md')
-    expect(proposals).toHaveLength(0)
+    expect(changes).toHaveLength(0)
     expect(await disk('drafts/ch1.md')).toBe('The rain kept on.\n')
   })
 
@@ -131,11 +154,7 @@ describe('file tools', () => {
   it('create_note appends .md', async () => {
     const r = await runner().run(call('create_note', { path: 'notes/plot', content: 'Beats.' }))
     expect(r.isError).toBe(false)
-    expect(proposals[0]).toMatchObject({
-      kind: 'create',
-      relPath: 'notes/plot.md',
-      after: 'Beats.'
-    })
+    expect(changes).toEqual([{ relPath: 'notes/plot.md', kind: 'create', status: 'pending' }])
   })
 
   it('bad arguments become error results', async () => {
@@ -158,7 +177,7 @@ describe('file tools', () => {
     expect(
       (await r.run(call('propose_edit', { path: 'notes/ideas.md', edits: 'x' }))).content
     ).toBe('Error: propose_edit needs edits: a list of { old_text, new_text }')
-    expect(proposals).toHaveLength(0)
+    expect(changes).toHaveLength(0)
   })
 
   it('unknown tools are reported', async () => {
@@ -175,8 +194,9 @@ describe('file tools', () => {
     const r = await createToolRunner({
       root,
       access,
-      proposals: createProposalStore(),
-      onProposal: () => {}
+      reviews: createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } }),
+      chatId: CHAT,
+      onChange: () => {}
     }).run(call('read_file', { path: 'notes/ideas.md' }))
     expect(r).toMatchObject({
       isError: true,

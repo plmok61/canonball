@@ -6,16 +6,20 @@ import { createChatService, MAX_TOOL_ROUNDS } from './chatService'
 import { buildInstructions } from './instructions'
 import { ProviderError } from './errors'
 import { SESSION_STANCE } from './sessions'
-import { createProposalStore } from './proposals'
+import { createReviewStore, type ReviewStore } from './reviews'
 import { createProject } from '../projectFs'
 import type { FetchFn, ProviderConfig } from './adapter'
 import type { ChatEvent, ChatRequest } from '../../shared/ai'
 
+const CHAT = '11111111-1111-4111-8111-111111111111'
+const newReviews = (): ReviewStore =>
+  createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } })
 const local: ProviderConfig = { provider: 'local', apiKey: null, baseUrl: 'http://localhost:1/v1' }
 const resolveLocal = async (): Promise<ProviderConfig> => local
 
 const req = (requestId = 'r1'): ChatRequest => ({
   requestId,
+  chatId: CHAT,
   model: { provider: 'local', model: 'llama3' },
   messages: [{ role: 'user', content: 'Hi' }]
 })
@@ -63,7 +67,7 @@ it('streams deltas then done', async () => {
   const chat = createChatService({
     resolve: resolveLocal,
     fetch: fetchFn,
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const c = collect()
   chat.start(req(), null, c.send)
@@ -96,7 +100,7 @@ it('cancel ends with done stopped:true and aborts the fetch signal', async () =>
   const chat = createChatService({
     resolve: resolveLocal,
     fetch: fetchFn,
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const events: ChatEvent[] = []
   let gotDelta!: () => void
@@ -120,7 +124,7 @@ it('a provider error becomes an error event', async () => {
   const chat = createChatService({
     resolve: resolveLocal,
     fetch: fetchFn,
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const c = collect()
   chat.start(req(), null, c.send)
@@ -143,7 +147,7 @@ it('a missing key from resolve becomes an error event', async () => {
     fetch: async () => {
       throw new Error('unexpected fetch')
     },
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const c = collect()
   chat.start(req(), null, c.send)
@@ -169,7 +173,7 @@ it('an unexpected error is reported without details', async () => {
   const chat = createChatService({
     resolve: async () => ({ ...local, apiKey: 'sk-private-key' }),
     fetch: fetchFn,
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const c = collect()
   const secretText = 'Chapter nine: the lighthouse keeper lies'
@@ -215,7 +219,7 @@ it('ignores a duplicate active requestId and allows reuse once finished', async 
   const chat = createChatService({
     resolve: resolveLocal,
     fetch: fetchFn,
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const a = collect()
   const b = collect()
@@ -241,7 +245,7 @@ it('cancelAll stops every active request', async () => {
   const chat = createChatService({
     resolve: resolveLocal,
     fetch: fetchFn,
-    proposals: createProposalStore()
+    reviews: newReviews()
   })
   const a = collect()
   const b = collect()
@@ -313,7 +317,7 @@ describe('with a project', () => {
   }
 
   const service = (fetchFn: FetchFn): ReturnType<typeof createChatService> =>
-    createChatService({ resolve: resolveLocal, fetch: fetchFn, proposals: createProposalStore() })
+    createChatService({ resolve: resolveLocal, fetch: fetchFn, reviews: newReviews() })
 
   const textOf = (events: ChatEvent[]): string =>
     events.map((e) => (e.kind === 'delta' ? e.text : '')).join('')
@@ -362,7 +366,7 @@ describe('with a project', () => {
     ])
   })
 
-  it('emits a proposal event and writes nothing', async () => {
+  it('emits a change event in place of a proposal event and writes nothing', async () => {
     const f = scripted([
       () =>
         sse(
@@ -377,21 +381,42 @@ describe('with a project', () => {
     const c = collect()
     chat.start(req(), root, c.send)
     await c.ended
-    const proposals = c.events.filter((e) => e.kind === 'proposal')
-    expect(proposals).toHaveLength(1)
-    expect(proposals[0]).toMatchObject({
-      requestId: 'r1',
-      kind: 'proposal',
-      proposal: {
-        kind: 'edit',
-        relPath: 'notes/ideas.md',
-        before: IDEAS,
-        after: 'A tidal city.\nA loud queen.\n',
-        status: 'pending'
+    const changes = c.events.filter((e) => e.kind === 'change')
+    expect(changes).toEqual([
+      {
+        requestId: 'r1',
+        kind: 'change',
+        change: { relPath: 'notes/ideas.md', kind: 'edit', status: 'pending' }
       }
-    })
+    ])
+    expect(c.events.some((e) => (e.kind as string) === 'proposal')).toBe(false)
     expect(c.events.at(-1)).toEqual({ requestId: 'r1', kind: 'done', stopped: false })
     expect(await disk('notes/ideas.md')).toBe(IDEAS)
+  })
+
+  it('reads files through the review overlay', async () => {
+    const reviews = newReviews()
+    const real = reviews.overlay.bind(reviews)
+    const read = vi.fn()
+    vi.spyOn(reviews, 'overlay').mockImplementation((r, access) => {
+      const o = real(r, access)
+      return {
+        ...o,
+        read: async (rel: string) => {
+          read(rel)
+          return o.read(rel)
+        }
+      }
+    })
+    const f = scripted([
+      () => sse(toolCall('c1', 'read_file', { path: 'notes/ideas.md' })),
+      () => sse([delta('Ok.'), 'data: [DONE]\n\n'])
+    ])
+    const c = collect()
+    createChatService({ resolve: resolveLocal, fetch: f.fetch, reviews }).start(req(), root, c.send)
+    await c.ended
+    expect(reviews.overlay).toHaveBeenCalledWith(root, expect.anything())
+    expect(read).toHaveBeenCalledWith('notes/ideas.md')
   })
 
   it('stops after the tool round limit', async () => {
@@ -429,7 +454,7 @@ describe('with a project', () => {
     expect(f.bodies[1].tools).toBeUndefined()
     expect(f.bodies[1].messages[0].content).toContain('<file path="notes/ideas.md"')
     expect(textOf(c.events)).toBe('Sure ')
-    expect(c.events.filter((e) => e.kind === 'proposal')).toHaveLength(1)
+    expect(c.events.filter((e) => e.kind === 'change')).toHaveLength(1)
     expect(c.events.at(-1)).toEqual({ requestId: 'r1', kind: 'done', stopped: false })
     expect(await disk('notes/ideas.md')).toBe(IDEAS)
 
@@ -452,7 +477,7 @@ describe('with a project', () => {
     const c = collect()
     chat.start(req(), root, c.send)
     await c.ended
-    expect(c.events.filter((e) => e.kind === 'proposal')).toHaveLength(0)
+    expect(c.events.filter((e) => e.kind === 'change')).toHaveLength(0)
     expect(textOf(c.events)).toContain(
       "Couldn't suggest that change: Protected files are never edited by the AI"
     )
@@ -468,12 +493,12 @@ describe('with a project', () => {
     const NOW = new Date(2026, 9, 31, 12, 0, 0)
     const sessionService = (
       fetchFn: FetchFn,
-      proposals = createProposalStore()
+      reviews = newReviews()
     ): ReturnType<typeof createChatService> =>
       createChatService({
         resolve: resolveLocal,
         fetch: fetchFn,
-        proposals,
+        reviews,
         now: () => NOW
       })
     const system = (b: Body): string => b.messages[0].content ?? ''
@@ -514,8 +539,8 @@ describe('with a project', () => {
       expect(system(f.bodies[0])).toContain('2026-10-31')
     })
 
-    it('an end session produces a log card and one card per decision', async () => {
-      const proposals = createProposalStore()
+    it('an end session proposes the log and the decisions as reviews', async () => {
+      const reviews = newReviews()
       const f = scripted([
         () =>
           sse(
@@ -543,14 +568,16 @@ describe('with a project', () => {
       const before = await disk('canon/characters.md')
       expect(before).toContain('# Characters')
       const c = collect()
-      sessionService(f.fetch, proposals).start(sessionReq('end'), root, c.send)
+      sessionService(f.fetch, reviews).start(sessionReq('end'), root, c.send)
       await c.ended
-      const made = c.events.filter((e) => e.kind === 'proposal')
+      const made = c.events.filter((e) => e.kind === 'change')
       expect(made).toHaveLength(3)
       await expect(fs.access(path.join(root, 'sessions/session-1.md'))).rejects.toThrow()
       expect(await disk('canon/characters.md')).toBe(before)
-      for (const e of made) {
-        await proposals.apply(root, (e as Extract<ChatEvent, { kind: 'proposal' }>).proposal.id)
+      for (const rel of ['sessions/session-1.md', 'canon/characters.md']) {
+        const view = await reviews.get(root, rel)
+        expect(view).not.toBeNull()
+        await reviews.accept(root, rel, view!.version, 'all')
       }
       expect(await disk('sessions/session-1.md')).toContain('Session 1')
       const after = await disk('canon/characters.md')

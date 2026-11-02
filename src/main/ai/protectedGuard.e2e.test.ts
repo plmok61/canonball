@@ -3,8 +3,8 @@ import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createChatService } from './chatService'
-import { createProposalStore } from './proposals'
-import type { ProposalStore } from './proposals'
+import { createReviewStore } from './reviews'
+import type { ReviewStore } from './reviews'
 import { createProject } from '../projectFs'
 import { setProtectedPaths } from '../projectSettings'
 import type { FetchFn, ProviderConfig } from './adapter'
@@ -143,7 +143,7 @@ async function walk(dir: string, base = dir): Promise<string[]> {
 describe('the AI never writes protected files', () => {
   let tmp: string
   let root: string
-  let proposals: ProposalStore
+  let reviews: ReviewStore
   let before: Map<string, string>
 
   const snapshot = async (): Promise<Map<string, string>> => {
@@ -165,7 +165,7 @@ describe('the AI never writes protected files', () => {
     await fs.mkdir(path.join(root, 'manuscript'), { recursive: true })
     await fs.writeFile(path.join(root, 'manuscript/one.md'), 'Once upon a time.\n')
     await fs.writeFile(path.join(root, 'notes/x.md'), NOTE)
-    proposals = createProposalStore()
+    reviews = createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } })
     before = await snapshot()
   })
 
@@ -179,6 +179,7 @@ describe('the AI never writes protected files', () => {
     const model = { openai: 'gpt-x', anthropic: 'claude-x', google: 'gemini-x' }[wire]
     return {
       requestId: 'r1',
+      chatId: '11111111-1111-4111-8111-111111111111',
       model: { provider: wire, model },
       messages: [{ role: 'user', content: 'Work on chapter one.' }]
     }
@@ -199,7 +200,7 @@ describe('the AI never writes protected files', () => {
     const chat = createChatService({
       resolve: async () => CONFIG[wire],
       fetch: fetchFn,
-      proposals
+      reviews
     })
     const c = collect()
     chat.start(request(wire), root, c.send)
@@ -207,8 +208,8 @@ describe('the AI never writes protected files', () => {
     return { events: c.events, bodies }
   }
 
-  const noProposals = (events: ChatEvent[]): void => {
-    expect(events.filter((e) => e.kind === 'proposal')).toHaveLength(0)
+  const noChanges = (events: ChatEvent[]): void => {
+    expect(events.filter((e) => e.kind === 'change')).toHaveLength(0)
     expect(events.at(-1)).toEqual({ requestId: 'r1', kind: 'done', stopped: false })
   }
 
@@ -228,7 +229,7 @@ describe('the AI never writes protected files', () => {
             args: { path: 'drafts/chapters/ch2.md', content: 'A new chapter.' }
           }
         ])
-        noProposals(events)
+        noChanges(events)
         // Round 2 replays the error for the first call; round 3 for both.
         expect(bodies).toHaveLength(3)
         expect(bodies[1]).toContain(PROTECTED_ERROR)
@@ -257,7 +258,7 @@ describe('the AI never writes protected files', () => {
     const chat = createChatService({
       resolve: async () => ({ provider: 'local', apiKey: null, baseUrl: 'http://localhost:1/v1' }),
       fetch: fetchFn,
-      proposals
+      reviews
     })
     const c = collect()
     chat.start(
@@ -270,7 +271,7 @@ describe('the AI never writes protected files', () => {
       c.send
     )
     await c.ended
-    noProposals(c.events)
+    noChanges(c.events)
     const text = textOf(c.events)
     expect(text).not.toContain('<canonball-')
     expect(
@@ -294,12 +295,12 @@ describe('the AI never writes protected files', () => {
     const chat = createChatService({
       resolve: async () => CONFIG.openai,
       fetch: fetchFn,
-      proposals
+      reviews
     })
     const c = collect()
     chat.start({ ...request('openai'), session: { goal: 'the ship', phase: 'end' } }, root, c.send)
     await c.ended
-    noProposals(c.events)
+    noChanges(c.events)
     expect(bodies[1]).toContain(PROTECTED_ERROR)
     await expect(fs.access(path.join(root, 'drafts/chapters/session-1.md'))).rejects.toThrow()
   })
@@ -313,7 +314,7 @@ describe('the AI never writes protected files', () => {
       },
       { name: 'create_note', args: { path: 'manuscript/two.md', content: 'More.' } }
     ])
-    noProposals(events)
+    noChanges(events)
     expect(bodies[1]).toContain(PROTECTED_ERROR)
     expect(bodies[2]).toContain(PROTECTED_ERROR)
     await expect(fs.access(path.join(root, 'manuscript/two.md'))).rejects.toThrow()
@@ -340,7 +341,7 @@ describe('the AI never writes protected files', () => {
         args: { path: 'Drafts/../drafts/chapters/ch3.md', content: 'x' }
       }
     ])
-    noProposals(events)
+    noChanges(events)
     expect(bodies).toHaveLength(4)
     // Every call came back as an error result.
     const last = JSON.parse(bodies[3]) as { messages: { role: string; content: string }[] }
@@ -350,20 +351,21 @@ describe('the AI never writes protected files', () => {
     await expect(fs.access(path.join(root, 'drafts/chapters/ch3.md'))).rejects.toThrow()
   })
 
-  it('accepting a proposal never lands in drafts', async () => {
+  it('accepting a change never lands in drafts', async () => {
     const { events } = await runCalls('openai', [
       {
         name: 'propose_edit',
         args: { path: 'notes/x.md', edits: [{ old_text: 'tidal', new_text: 'dry' }] }
       }
     ])
-    const made = events.filter((e) => e.kind === 'proposal')
+    const made = events.filter((e) => e.kind === 'change')
     expect(made).toHaveLength(1)
-    const id = (made[0] as Extract<ChatEvent, { kind: 'proposal' }>).proposal.id
+    const view = await reviews.get(root, 'notes/x.md')
+    expect(view).not.toBeNull()
 
     // The writer then protects notes; Accept must be refused.
     await setProtectedPaths(root, ['notes'])
-    await expect(proposals.apply(root, id)).rejects.toThrow()
+    await expect(reviews.accept(root, 'notes/x.md', view!.version, 'all')).rejects.toThrow()
     expect(await fs.readFile(path.join(root, 'notes/x.md'), 'utf8')).toBe(NOTE)
     await expect(fs.access(path.join(root, 'drafts/x.md'))).rejects.toThrow()
   })
