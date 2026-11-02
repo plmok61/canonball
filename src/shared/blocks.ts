@@ -103,7 +103,8 @@ function matchesAt(hay: string[], needle: string[], at: number): boolean {
 
 /**
  * Re-applies spots (made against oldBase) onto newBase, locating each by its
- * removed blocks plus one neighbour either side. Null when any spot is not
+ * removed blocks plus one neighbour either side (a missing neighbour at the
+ * file's edge is simply left out). Null when any spot is not
  * found exactly once, or two spots collide.
  */
 export function rebaseSpots(oldBase: string[], spots: RawSpot[], newBase: string[]): string[] | null {
@@ -113,9 +114,10 @@ export function rebaseSpots(oldBase: string[], spots: RawSpot[], newBase: string
     const right = s.baseEnd < oldBase.length ? [oldBase[s.baseEnd]] : []
     const needle = [...left, ...s.removed, ...right]
     const hits: number[] = []
-    for (let at = 0; at + needle.length <= newBase.length; at++) {
-      if (s.baseStart === 0 && at !== 0) break
-      if (s.baseEnd === oldBase.length && at + needle.length !== newBase.length) continue
+    // Only an empty needle (spot on an empty base) needs anchoring; otherwise
+    // the exactly-once rule keeps the spot from landing on the wrong copy.
+    const last = needle.length === 0 ? 0 : newBase.length - needle.length
+    for (let at = 0; at <= last; at++) {
       if (matchesAt(newBase, needle, at)) hits.push(at)
     }
     if (hits.length !== 1) return null

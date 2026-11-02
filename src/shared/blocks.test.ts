@@ -54,6 +54,40 @@ describe('rebaseSpots', () => {
     const changed = splitBlocks('* * *\n\nYes.\n\nShe stayed.\n\n* * *\n\nYes.\n')
     expect(rebaseSpots(base, spots, changed)).toBeNull()
   })
+  it('returns null when the needle appears twice (the writer duplicated the section)', () => {
+    const b = splitBlocks('a\n\nb\n\nc\n')
+    const s = findSpots(b, splitBlocks('a\n\nB\n\nc\n'))
+    expect(rebaseSpots(b, s, splitBlocks('a\n\nb\n\nc\n\na\n\nb\n\nc\n'))).toBeNull()
+  })
+  it('lands a spot on its own copy of a repeated block, chosen by neighbours', () => {
+    const b = splitBlocks('x\n\nYes.\n\nmid\n\nYes.\n\ny\n')
+    const s = findSpots(b, splitBlocks('x\n\nYes!\n\nmid\n\nYes.\n\ny\n'))
+    const moved = splitBlocks('Intro.\n\nx\n\nYes.\n\nmid\n\nYes.\n\ny\n')
+    expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('Intro.\n\nx\n\nYes!\n\nmid\n\nYes.\n\ny\n')
+  })
+  it('still rebases a spot on the last block after the writer appended a paragraph', () => {
+    const b = splitBlocks('a\n\nb\n')
+    const s = findSpots(b, splitBlocks('a\n\nB\n'))
+    const moved = splitBlocks('a\n\nb\n\nmore\n')
+    expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('a\n\nB\n\nmore\n')
+  })
+  it('still rebases a spot on the first block after the writer added a paragraph at the start', () => {
+    const b = splitBlocks('a\n\nb\n')
+    const s = findSpots(b, splitBlocks('A\n\nb\n'))
+    const moved = splitBlocks('intro\n\na\n\nb\n')
+    expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('intro\n\nA\n\nb\n')
+  })
+  it('rebases several spots at once', () => {
+    const b = splitBlocks('a\n\nb\n\nc\n\nd\n\ne\n')
+    const s = findSpots(b, splitBlocks('a\n\nB\n\nc\n\nD\n\ne\n'))
+    const moved = splitBlocks('x\n\na\n\nb\n\nc\n\nd\n\ne\n')
+    expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('x\n\na\n\nB\n\nc\n\nD\n\ne\n')
+  })
+  it('returns null when two spots match the same blocks', () => {
+    const b = ['a\n\n', 'b\n\n', 'c\n']
+    const spot = { baseStart: 1, baseEnd: 2, removed: ['b\n\n'], added: ['B\n\n'] }
+    expect(rebaseSpots(b, [spot, { ...spot, added: ['Z\n\n'] }], b)).toBeNull()
+  })
   it('places a pure insertion between its neighbours', () => {
     const b = ['a\n\n', 'c\n']
     const s = findSpots(b, ['a\n\n', 'b\n\n', 'c\n'])
