@@ -262,9 +262,9 @@ describe('the AI never writes protected files', () => {
     })
     const c = collect()
     chat.start(
-        chatId: '11111111-1111-4111-8111-111111111111',
       {
         requestId: 'r1',
+        chatId: '11111111-1111-4111-8111-111111111111',
         model: { provider: 'local', model: 'llama3' },
         messages: [{ role: 'user', content: 'Edit it.' }]
       },

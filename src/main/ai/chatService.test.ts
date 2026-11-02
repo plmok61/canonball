@@ -192,7 +192,6 @@ it('an unexpected error is reported without details', async () => {
   expect(c.events).toEqual([
     {
       requestId: 'req-private-id',
-      chatId: CHAT,
       kind: 'error',
       message: 'Something went wrong talking to Local server.'
     }
