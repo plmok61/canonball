@@ -46,3 +46,52 @@ export function Gear({ size }: { size?: number }): React.JSX.Element {
     </Icon>
   )
 }
+
+export function ArrowUp({ size }: { size?: number }): React.JSX.Element {
+  return (
+    <Icon size={size}>
+      <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+    </Icon>
+  )
+}
+
+export function ArrowDown({ size }: { size?: number }): React.JSX.Element {
+  return (
+    <Icon size={size}>
+      <path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" />
+    </Icon>
+  )
+}
+
+export function Plus({ size }: { size?: number }): React.JSX.Element {
+  return (
+    <Icon size={size}>
+      <path d="M8 3v10M3 8h10" />
+    </Icon>
+  )
+}
+
+export function Close({ size }: { size?: number }): React.JSX.Element {
+  return (
+    <Icon size={size}>
+      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+    </Icon>
+  )
+}
+
+export function Clock({ size }: { size?: number }): React.JSX.Element {
+  return (
+    <Icon size={size}>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.5V8l2.5 1.5" />
+    </Icon>
+  )
+}
+
+export function TrashCan({ size }: { size?: number }): React.JSX.Element {
+  return (
+    <Icon size={size}>
+      <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.8 7v3.5M9.2 7v3.5" />
+    </Icon>
+  )
+}

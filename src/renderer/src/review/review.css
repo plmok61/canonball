@@ -1,0 +1,71 @@
+.cb-review {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.cb-review-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--accent-warn-bg);
+  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  font-size: 13px;
+}
+.cb-review-grow {
+  flex: 1;
+}
+.cb-review-bar button {
+  font: inherit;
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.4));
+  background: transparent;
+  color: inherit;
+}
+.cb-review-bar button.cb-review-icon {
+  display: inline-flex;
+  padding: 3px 5px;
+}
+.cb-review-bar button.cb-review-primary {
+  background: var(--accent-warn);
+  border-color: var(--accent-warn);
+  color: var(--accent-warn-bg);
+}
+.cb-review-error {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--accent-warn);
+}
+.cb-review-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.cb-review .cb-review-del {
+  background: var(--del-bg);
+  text-decoration: line-through;
+}
+.cb-review .cb-review-add {
+  background: var(--add-bg);
+}
+.cb-review-spot-buttons {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+  user-select: none;
+  text-decoration: none;
+}
+.cb-review-spot-buttons button {
+  font: 12px system-ui, sans-serif;
+  cursor: pointer;
+  padding: 1px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.4));
+  background: var(--bg, transparent);
+  color: inherit;
+}
