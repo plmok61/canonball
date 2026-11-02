@@ -1,6 +1,6 @@
 import { promises as fsp } from 'fs'
 import { CHAT_ID_RE, parseChatThread, type ChatSummary, type ChatThread } from '../shared/ai'
-import type { ChangeStatus, FileChange } from '../shared/changes'
+import { statusReaches, type ChangeStatus, type FileChange } from '../shared/changes'
 import { resolveInside, writeDoc } from './projectFs'
 
 export const CHATS_REL = '.canonball/chats'
@@ -131,6 +131,7 @@ export function updateChangeStatus(
   root: string,
   chatId: string,
   relPath: string,
+  reviewId: string,
   status: ChangeStatus,
   error?: string
 ): Promise<void> {
@@ -146,12 +147,11 @@ export function updateChangeStatus(
     } catch {
       return // missing or unreadable: leave it alone
     }
-    const from: ChangeStatus[] = status === 'undone' ? ['accepted', 'partly-accepted'] : ['pending']
     let touched = false
     for (const m of thread.messages) {
       if (!m.changes) continue
       m.changes = m.changes.map((c) => {
-        if (c.relPath !== relPath || !from.includes(c.status)) return c
+        if (!statusReaches(c, relPath, reviewId, status)) return c
         touched = true
         const next: FileChange = { ...c, status }
         if (error !== undefined) next.error = error

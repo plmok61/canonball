@@ -33,6 +33,11 @@ export function FilesChanged({
     .filter((c) => c.status === 'pending')
     .reduce((n, c) => n + waitingFor(c.relPath), 0)
   const count = changes.length
+  // Undo puts back the last Accept at this path, so only that review's rows offer it.
+  const canUndo = (c: FileChange): boolean =>
+    reviewState.undoable.some(
+      (u) => u.relPath === c.relPath && (c.reviewId === undefined || u.reviewId === c.reviewId)
+    )
 
   const action = (c: FileChange): React.ReactNode => {
     switch (c.status) {
@@ -49,7 +54,7 @@ export function FilesChanged({
         return (
           <>
             <span className="cb-changed-status">{STATUS_LABEL[c.status]}</span>
-            {reviewState.undoable.includes(c.relPath) && (
+            {canUndo(c) && (
               <button
                 type="button"
                 className="cb-changed-link"

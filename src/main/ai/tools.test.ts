@@ -107,7 +107,9 @@ describe('file tools', () => {
       content:
         'Suggested. The writer will see an Accept/Reject card; nothing changes until they accept.'
     })
-    expect(changes).toEqual([{ relPath: 'notes/ideas.md', kind: 'edit', status: 'pending' }])
+    expect(changes).toEqual([
+      { relPath: 'notes/ideas.md', kind: 'edit', status: 'pending', reviewId: expect.any(String) }
+    ])
     expect(await disk('notes/ideas.md')).toBe('A tidal city.\nA quiet king.\n')
   })
 
@@ -132,7 +134,9 @@ describe('file tools', () => {
     const edits = [{ old_text: 'quiet', new_text: 'loud' }]
     await r.run(call('propose_edit', { path: 'notes/ideas.md', edits }))
     expect(proposeEdit).toHaveBeenCalledWith(root, access, CHAT, 'notes/ideas.md', edits)
-    expect(changes).toEqual([{ relPath: 'notes/ideas.md', kind: 'edit', status: 'pending' }])
+    expect(changes).toEqual([
+      { relPath: 'notes/ideas.md', kind: 'edit', status: 'pending', reviewId: expect.any(String) }
+    ])
     await r.run(call('create_note', { path: 'notes/plot', content: 'Beats.' }))
     expect(proposeCreate).toHaveBeenCalledWith(root, access, CHAT, 'notes/plot.md', 'Beats.')
   })
@@ -164,7 +168,9 @@ describe('file tools', () => {
   it('create_note appends .md', async () => {
     const r = await runner().run(call('create_note', { path: 'notes/plot', content: 'Beats.' }))
     expect(r.isError).toBe(false)
-    expect(changes).toEqual([{ relPath: 'notes/plot.md', kind: 'create', status: 'pending' }])
+    expect(changes).toEqual([
+      { relPath: 'notes/plot.md', kind: 'create', status: 'pending', reviewId: expect.any(String) }
+    ])
   })
 
   it('bad arguments become error results', async () => {

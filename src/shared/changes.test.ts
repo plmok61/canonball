@@ -30,6 +30,15 @@ describe('parseFileChange', () => {
   })
 })
 
+describe('review ids on a change', () => {
+  it('keeps a review id and rejects a bad one', () => {
+    const c: FileChange = { relPath: 'a.md', kind: 'edit', status: 'pending', reviewId: ID }
+    expect(parseFileChange(c)).toEqual(c)
+    expect(parseFileChange({ ...c, reviewId: 5 })).toBeNull()
+    expect(parseFileChange({ ...c, reviewId: '' })).toBeNull()
+  })
+})
+
 describe('fromLegacyProposal', () => {
   it('drops text and id', () => {
     expect(

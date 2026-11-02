@@ -6,7 +6,7 @@ import {
   type ChatThread,
   type ModelChoice
 } from '../../../shared/ai'
-import type { ChangeStatus, FileChange } from '../../../shared/changes'
+import { statusReaches, type ChangeStatus, type FileChange } from '../../../shared/changes'
 import type { ReviewState } from '../../../shared/reviews'
 
 /** A brand-new thread lives only in memory until its first message is saved. */
@@ -45,26 +45,28 @@ export function hasConnection(s: AiStatus): boolean {
 
 /**
  * Main decided a change for this chat (and already wrote it to the thread file).
- * Mirrors main's rule: `undone` moves accepted entries, every other status moves pending ones.
+ * Mirrors main's rule (`statusReaches`): only entries of that review move.
  * Returns the same messages array when nothing matched.
  */
 export function applyChatStatus(
   messages: ChatMessage[],
   relPath: string,
+  reviewId: string,
   status: ChangeStatus,
   error?: string
 ): ChatMessage[] {
-  const from: ChangeStatus[] = status === 'undone' ? ['accepted', 'partly-accepted'] : ['pending']
+  const reaches = (c: FileChange): boolean => statusReaches(c, relPath, reviewId, status)
   let touched = false
   const next = messages.map((m) => {
-    if (!m.changes?.some((c) => c.relPath === relPath && from.includes(c.status))) return m
+    if (!m.changes?.some(reaches)) return m
     touched = true
     return {
       ...m,
       changes: m.changes.map((c) => {
-        if (c.relPath !== relPath || !from.includes(c.status)) return c
+        if (!reaches(c)) return c
         const out: FileChange = { relPath: c.relPath, kind: c.kind, status }
         if (error !== undefined) out.error = error
+        if (c.reviewId !== undefined) out.reviewId = c.reviewId
         return out
       })
     }

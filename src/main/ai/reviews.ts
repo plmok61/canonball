@@ -6,6 +6,7 @@
  * Accept and in get(); when it moved on, the spots are rebased onto it or the
  * review ends as failed. Every mutation runs on one queue.
  */
+import { randomUUID } from 'crypto'
 import {
   applySpots,
   carryOwners,
@@ -34,6 +35,8 @@ export interface ReviewStoreEvents {
     root: string,
     chatId: string,
     relPath: string,
+    /** The review this status is about; a chat's entries from other reviews keep theirs. */
+    reviewId: string,
     status: ChangeStatus,
     error?: string
   ): void
@@ -69,6 +72,8 @@ export interface ReviewStore {
 }
 
 interface Review {
+  /** Tells this review from earlier or later ones at the same path. */
+  id: string
   root: string
   relPath: string
   kind: 'edit' | 'create'
@@ -166,7 +171,7 @@ export function createReviewStore(deps: {
         t.accepted === 0 ? 'rejected' : t.rejected === 0 ? 'accepted' : 'partly-accepted'
       r.tally.delete(chatId)
       sent.set(chatId, status)
-      events.chatStatus(r.root, chatId, r.relPath, status)
+      events.chatStatus(r.root, chatId, r.relPath, r.id, status)
     }
     if (r.spots.length === 0) reviews.delete(keyOf(r.root, r.relPath))
     dirty = true
@@ -178,7 +183,7 @@ export function createReviewStore(deps: {
     reviews.delete(keyOf(r.root, r.relPath))
     dirty = true
     for (const chatId of r.tally.keys())
-      events.chatStatus(r.root, chatId, r.relPath, 'failed', error)
+      events.chatStatus(r.root, chatId, r.relPath, r.id, 'failed', error)
     r.tally.clear()
   }
 
@@ -346,7 +351,7 @@ export function createReviewStore(deps: {
       const t = r?.tally.get(chatId)
       if (r && t && r.spots.some((s) => s.owners.includes(chatId)))
         t.accepted = Math.max(0, t.accepted - n)
-      else events.chatStatus(root, chatId, last.relPath, 'undone')
+      else events.chatStatus(root, chatId, last.relPath, last.review.id, 'undone')
     }
     if (live) await sync(live)
   }
@@ -413,6 +418,7 @@ export function createReviewStore(deps: {
         if (next === from) throw new ProposalError(`That edit doesn't change ${path}`)
         if (!r) {
           r = {
+            id: randomUUID(),
             root,
             relPath: path,
             kind: 'edit',
@@ -429,7 +435,12 @@ export function createReviewStore(deps: {
         respot(r, r.spots, chatId)
         bump(r)
         const sent = settle(r)
-        return { relPath: path, kind: r.kind, status: sent.get(chatId) ?? 'pending' }
+        return {
+          relPath: path,
+          kind: r.kind,
+          status: sent.get(chatId) ?? 'pending',
+          reviewId: r.id
+        }
       })
     },
 
@@ -442,6 +453,7 @@ export function createReviewStore(deps: {
           throw new ProposalError(`A new file at ${path} is already waiting for review`)
         }
         const r: Review = {
+          id: randomUUID(),
           root,
           relPath: path,
           kind: 'create',
@@ -455,7 +467,7 @@ export function createReviewStore(deps: {
         tallyFor(r, chatId)
         respot(r, [], chatId)
         bump(r)
-        return { relPath: path, kind: 'create', status: 'pending' }
+        return { relPath: path, kind: 'create', status: 'pending', reviewId: r.id }
       })
     },
 
@@ -532,8 +544,8 @@ export function createReviewStore(deps: {
       out.sort((a, b) => byPath(a.relPath, b.relPath))
       const undoable = [...lastAccepts.values()]
         .filter((l) => l.root === root)
-        .map((l) => l.relPath)
-      return { reviews: out, undoable: undoable.sort(byPath) }
+        .map((l) => ({ relPath: l.relPath, reviewId: l.review.id }))
+      return { reviews: out, undoable: undoable.sort((a, b) => byPath(a.relPath, b.relPath)) }
     },
 
     /**

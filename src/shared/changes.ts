@@ -6,6 +6,8 @@ export interface FileChange {
   kind: 'edit' | 'create'
   status: ChangeStatus
   error?: string
+  /** The review this change went into; missing in chats saved before reviews had ids. */
+  reviewId?: string
 }
 
 export const STATUS_LABEL: Record<ChangeStatus, string> = {
@@ -38,6 +40,10 @@ function build(x: Record<string, unknown>, statuses: readonly string[]): FileCha
     if (typeof x.error !== 'string') return null
     c.error = x.error
   }
+  if (x.reviewId !== undefined) {
+    if (typeof x.reviewId !== 'string' || x.reviewId === '') return null
+    c.reviewId = x.reviewId
+  }
   return c
 }
 
@@ -56,6 +62,26 @@ export function addChange(list: FileChange[], c: FileChange): FileChange[] {
   const out = list.slice()
   out[i] = c
   return out
+}
+
+/**
+ * Whether main's decided status for this path and review moves this entry:
+ * `undone` moves accepted entries, every other status moves pending ones. An
+ * entry with a review id moves only for its own review; one saved before
+ * reviews had ids moves for any review at its path.
+ */
+export function statusReaches(
+  c: FileChange,
+  relPath: string,
+  reviewId: string,
+  status: ChangeStatus
+): boolean {
+  const from: ChangeStatus[] = status === 'undone' ? ['accepted', 'partly-accepted'] : ['pending']
+  return (
+    c.relPath === relPath &&
+    from.includes(c.status) &&
+    (c.reviewId === undefined || c.reviewId === reviewId)
+  )
 }
 
 export function changeNote(c: FileChange): string {

@@ -11,10 +11,14 @@ afterEach(cleanup)
 const CHAT = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
 
+const R1 = 'review-1'
+const R2 = 'review-2'
+
 const change = (over: Partial<FileChange> = {}): FileChange => ({
   relPath: 'canon/mara.md',
   kind: 'edit',
   status: 'pending',
+  reviewId: R1,
   ...over
 })
 
@@ -98,7 +102,7 @@ it('a pending entry whose review waits only on another chat shows No longer avai
 it('shows Undo next to Accepted when the file is undoable', () => {
   const { onUndo } = show([change({ status: 'accepted' })], {
     reviews: [],
-    undoable: ['canon/mara.md']
+    undoable: [{ relPath: 'canon/mara.md', reviewId: R1 }]
   })
   expect(within(row('canon/mara')).getByText('Accepted')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
@@ -106,8 +110,30 @@ it('shows Undo next to Accepted when the file is undoable', () => {
 })
 
 it('shows Undo next to Partly accepted when the file is undoable', () => {
-  show([change({ status: 'partly-accepted' })], { reviews: [], undoable: ['canon/mara.md'] })
+  show([change({ status: 'partly-accepted' })], {
+    reviews: [],
+    undoable: [{ relPath: 'canon/mara.md', reviewId: R1 }]
+  })
   expect(within(row('canon/mara')).getByText('Partly accepted')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+})
+
+it('shows Undo only on the row from the review the last Accept came from', () => {
+  const { onUndo } = show(
+    [change({ status: 'accepted' }), change({ status: 'accepted', reviewId: R2 })],
+    { reviews: [], undoable: [{ relPath: 'canon/mara.md', reviewId: R2 }] }
+  )
+  const rows = screen.getAllByRole('listitem')
+  expect(within(rows[0]).queryByRole('button', { name: 'Undo' })).toBeNull()
+  fireEvent.click(within(rows[1]).getByRole('button', { name: 'Undo' }))
+  expect(onUndo).toHaveBeenCalledWith('canon/mara.md')
+})
+
+it('a row saved before reviews had ids keeps Undo by path', () => {
+  show([change({ status: 'accepted', reviewId: undefined })], {
+    reviews: [],
+    undoable: [{ relPath: 'canon/mara.md', reviewId: R2 }]
+  })
   expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
 })
 
@@ -120,7 +146,10 @@ it('no Undo once the file is no longer undoable', () => {
 it('shows Rejected and Undone without buttons', () => {
   show([change({ status: 'rejected' }), change({ relPath: 'notes/a.md', status: 'undone' })], {
     reviews: [],
-    undoable: ['canon/mara.md', 'notes/a.md']
+    undoable: [
+      { relPath: 'canon/mara.md', reviewId: R1 },
+      { relPath: 'notes/a.md', reviewId: R1 }
+    ]
   })
   expect(within(row('canon/mara')).getByText('Rejected')).toBeInTheDocument()
   expect(within(row('notes/a')).getByText('Undone')).toBeInTheDocument()

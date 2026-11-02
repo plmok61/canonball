@@ -1316,7 +1316,10 @@ it('a file written during review shows its new text once the review ends', async
   // Accept all: main writes the file, then the review ends.
   api.readDoc.mockResolvedValue({ content: 'new\n', mtimeMs: 2 })
   act(() => emitReview({ kind: 'fileWritten', relPath: 'notes/a.md' }))
-  api.getReviewState.mockResolvedValue({ reviews: [], undoable: ['notes/a.md'] })
+  api.getReviewState.mockResolvedValue({
+    reviews: [],
+    undoable: [{ relPath: 'notes/a.md', reviewId: 'review-1' }]
+  })
   act(() => emitReview({ kind: 'changed' }))
   await waitFor(() => expect(screen.queryByText(/AI suggested/)).toBeNull())
   const page = (): Element | null =>

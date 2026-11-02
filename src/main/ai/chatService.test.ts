@@ -389,7 +389,12 @@ describe('with a project', () => {
       {
         requestId: 'r1',
         kind: 'change',
-        change: { relPath: 'notes/ideas.md', kind: 'edit', status: 'pending' }
+        change: {
+          relPath: 'notes/ideas.md',
+          kind: 'edit',
+          status: 'pending',
+          reviewId: expect.any(String)
+        }
       }
     ])
     expect(c.events.some((e) => (e.kind as string) === 'proposal')).toBe(false)

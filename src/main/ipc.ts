@@ -89,10 +89,10 @@ const reviews = createReviewStore({
   events: {
     changed: () => sendReviewEvent({ kind: 'changed' }),
     fileWritten: (_root, relPath) => sendReviewEvent({ kind: 'fileWritten', relPath }),
-    chatStatus: (root, chatId, relPath, status, error) => {
+    chatStatus: (root, chatId, relPath, reviewId, status, error) => {
       // Main writes the decided status into the thread file; the renderer hears about it too.
-      updateChangeStatus(root, chatId, relPath, status, error).catch(() => undefined)
-      sendReviewEvent({ kind: 'chatStatus', chatId, relPath, status, error })
+      updateChangeStatus(root, chatId, relPath, reviewId, status, error).catch(() => undefined)
+      sendReviewEvent({ kind: 'chatStatus', chatId, relPath, reviewId, status, error })
     }
   }
 })

@@ -193,7 +193,7 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
     if (e.kind !== 'chatStatus') return
     const { thread } = viewRef.current
     if (!thread || thread.id !== e.chatId) return
-    const messages = applyChatStatus(thread.messages, e.relPath, e.status, e.error)
+    const messages = applyChatStatus(thread.messages, e.relPath, e.reviewId, e.status, e.error)
     if (messages !== thread.messages)
       commit({ ...viewRef.current, thread: { ...thread, messages } })
   }

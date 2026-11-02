@@ -17,6 +17,8 @@ let disk: Map<string, string>
 let protectedPaths: Set<string>
 let writes: { op: 'write' | 'create'; relPath: string; content: string }[]
 let statuses: { chatId: string; relPath: string; status: ChangeStatus; error?: string }[]
+/** The review id each status in `statuses` carried, in the same order. */
+let statusIds: string[]
 let changed: number
 let written: string[]
 let access: AiAccess
@@ -71,6 +73,7 @@ beforeEach(() => {
   protectedPaths = new Set()
   writes = []
   statuses = []
+  statusIds = []
   changed = 0
   written = []
   access = fakeAccess()
@@ -82,8 +85,9 @@ beforeEach(() => {
         expect(root).toBe(ROOT)
         written.push(relPath)
       },
-      chatStatus: (root, chatId, relPath, status, error) => {
+      chatStatus: (root, chatId, relPath, reviewId, status, error) => {
         expect(root).toBe(ROOT)
+        statusIds.push(reviewId)
         statuses.push(
           error === undefined ? { chatId, relPath, status } : { chatId, relPath, status, error }
         )
@@ -135,7 +139,12 @@ describe('proposing', () => {
   it('returns a pending change and bumps the version on every change', async () => {
     disk.set(P, 'a\n\nb\n')
     const c = await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
-    expect(c).toEqual({ relPath: P, kind: 'edit', status: 'pending' })
+    expect(c).toEqual({
+      relPath: P,
+      kind: 'edit',
+      status: 'pending',
+      reviewId: expect.any(String)
+    })
     const v1 = (await view()).version
     await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'b', new_text: 'B' }])
     expect((await view()).version).toBeGreaterThan(v1)
@@ -194,7 +203,7 @@ describe('accept and reject', () => {
     expect(after.spots).toHaveLength(1)
     expect(after.spots[0]).toMatchObject({ removed: ['c\n'], added: ['C\n'], owners: [C1] })
     expect(statuses).toEqual([])
-    expect(store.state(ROOT).undoable).toEqual([P])
+    expect(store.state(ROOT).undoable).toEqual([{ relPath: P, reviewId: expect.any(String) }])
   })
 
   it('accept all writes the proposed text and ends the review', async () => {
@@ -467,10 +476,53 @@ describe('undo', () => {
   })
 })
 
+describe('review ids', () => {
+  it('a review keeps one id; a later review at the same path gets a new one', async () => {
+    disk.set(P, 'a\n\nb\n')
+    const first = await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    const same = await store.proposeEdit(ROOT, access, C2, P, [{ old_text: 'b', new_text: 'B' }])
+    expect(first.reviewId).toBeTruthy()
+    expect(same.reviewId).toBe(first.reviewId)
+    await store.accept(ROOT, P, (await view()).version, 'all')
+    expect(statusIds).toEqual([first.reviewId, first.reviewId])
+    const later = await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'A', new_text: 'AA' }])
+    expect(later.reviewId).toBeTruthy()
+    expect(later.reviewId).not.toBe(first.reviewId)
+  })
+
+  it('a failed status carries the id of the review that ended', async () => {
+    disk.set(P, 'a\n')
+    const c = await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    disk.set(P, 'mine\n')
+    expect(await store.get(ROOT, P)).toBeNull()
+    expect(statusIds).toEqual([c.reviewId])
+  })
+
+  it('undo names the review its accept came from', async () => {
+    disk.set(P, 'a\n')
+    const one = await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    await store.accept(ROOT, P, (await view()).version, 'all')
+    const two = await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'A', new_text: 'AA' }])
+    await store.accept(ROOT, P, (await view()).version, 'all')
+    expect(store.state(ROOT).undoable).toEqual([{ relPath: P, reviewId: two.reviewId }])
+    statuses = []
+    statusIds = []
+    await store.undo(ROOT, P)
+    expect(statuses).toEqual([{ chatId: C1, relPath: P, status: 'undone' }])
+    expect(statusIds).toEqual([two.reviewId])
+    expect(two.reviewId).not.toBe(one.reviewId)
+  })
+})
+
 describe('new files', () => {
   it('a new file is created only on accept', async () => {
     const c = await store.proposeCreate(ROOT, access, C1, 'notes/new.md', 'Hello.\n\nWorld.\n')
-    expect(c).toEqual({ relPath: 'notes/new.md', kind: 'create', status: 'pending' })
+    expect(c).toEqual({
+      relPath: 'notes/new.md',
+      kind: 'create',
+      status: 'pending',
+      reviewId: expect.any(String)
+    })
     expect(disk.has('notes/new.md')).toBe(false)
     const v = (await store.get(ROOT, 'notes/new.md'))!
     expect(v).toMatchObject({ kind: 'create', base: '' })
@@ -570,7 +622,7 @@ describe('a chat none of whose spots landed', () => {
     disk.set(P, 'a\n\nb\n')
     await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
     const c = await store.proposeEdit(ROOT, access, C2, P, [{ old_text: 'A', new_text: 'a' }])
-    expect(c).toEqual({ relPath: P, kind: 'edit', status: 'rejected' })
+    expect(c).toMatchObject({ relPath: P, kind: 'edit', status: 'rejected' })
     expect(statuses).toEqual([
       { chatId: C1, relPath: P, status: 'rejected' },
       { chatId: C2, relPath: P, status: 'rejected' }

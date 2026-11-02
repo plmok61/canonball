@@ -557,10 +557,13 @@ it('settle() resolves at once when idle', async () => {
   })
 })
 
+const REVIEW = 'review-1'
+
 const change = (over: Partial<FileChange> = {}): FileChange => ({
   relPath: 'canon/mara.md',
   kind: 'edit',
   status: 'pending',
+  reviewId: REVIEW,
   ...over
 })
 
@@ -650,6 +653,7 @@ it('a chatStatus event mid-stream keeps both the streamed text and the status', 
   fire({ requestId: req.requestId, kind: 'change', change: change() })
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'accepted'
@@ -670,6 +674,7 @@ it('a chatStatus event updates its entries without saving', async () => {
   const req = await replyWithChange(api)
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: '33333333-3333-4333-8333-333333333333',
     relPath: 'canon/mara.md',
     status: 'rejected'
@@ -677,6 +682,7 @@ it('a chatStatus event updates its entries without saving', async () => {
   expect(screen.getByText('No longer available')).toBeInTheDocument()
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'accepted'
@@ -684,18 +690,78 @@ it('a chatStatus event updates its entries without saving', async () => {
   expect(screen.getByText('Accepted')).toBeInTheDocument()
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'failed',
     error: 'should not apply: not pending'
   })
   expect(screen.queryByRole('alert')).toBeNull()
-  fireReview({ kind: 'chatStatus', chatId: req.chatId, relPath: 'canon/mara.md', status: 'undone' })
+  fireReview({
+    kind: 'chatStatus',
+    chatId: req.chatId,
+    relPath: 'canon/mara.md',
+    reviewId: REVIEW,
+    status: 'undone'
+  })
   expect(screen.getByText('Undone')).toBeInTheDocument()
   await act(async () => {
     await Promise.resolve()
   })
   expect(api.saveChat).toHaveBeenCalledTimes(2)
+})
+
+it('two replies changing the same file in separate reviews: statuses and Undo reach only their own', async () => {
+  const api = stub()
+  const { rerender } = renderTab()
+  const first = await replyWithChange(api)
+  fireReview({
+    kind: 'chatStatus',
+    chatId: first.chatId,
+    relPath: 'canon/mara.md',
+    reviewId: REVIEW,
+    status: 'accepted'
+  })
+  const second = await sendMessage(api, 'and her brother?', 2)
+  fire({ requestId: second.requestId, kind: 'delta', text: 'Ilan is older.' })
+  fire({ requestId: second.requestId, kind: 'change', change: change({ reviewId: 'review-2' }) })
+  fire({ requestId: second.requestId, kind: 'delta', text: ' And the scar.' })
+  fire({ requestId: second.requestId, kind: 'change', change: change({ reviewId: 'review-2' }) })
+  fire({ requestId: second.requestId, kind: 'done', stopped: false })
+  // A late status from the first review must not flip the second reply's waiting entry.
+  fireReview({
+    kind: 'chatStatus',
+    chatId: first.chatId,
+    relPath: 'canon/mara.md',
+    reviewId: REVIEW,
+    status: 'rejected'
+  })
+  const replyOf = (text: string): HTMLElement =>
+    screen.getByText(text).closest('.cb-chat-reply') as HTMLElement
+  expect(within(replyOf('Ilan is older. And the scar.')).queryByText('Rejected')).toBeNull()
+  fireReview({
+    kind: 'chatStatus',
+    chatId: first.chatId,
+    relPath: 'canon/mara.md',
+    reviewId: 'review-2',
+    status: 'accepted'
+  })
+  rerender({
+    reviewState: { reviews: [], undoable: [{ relPath: 'canon/mara.md', reviewId: 'review-2' }] }
+  })
+  expect(within(replyOf('I added Ilan.')).queryByRole('button', { name: 'Undo' })).toBeNull()
+  expect(
+    within(replyOf('Ilan is older. And the scar.')).getByRole('button', { name: 'Undo' })
+  ).toBeInTheDocument()
+  fireReview({
+    kind: 'chatStatus',
+    chatId: first.chatId,
+    relPath: 'canon/mara.md',
+    reviewId: 'review-2',
+    status: 'undone'
+  })
+  expect(within(replyOf('I added Ilan.')).getByText('Accepted')).toBeInTheDocument()
+  expect(within(replyOf('Ilan is older. And the scar.')).getByText('Undone')).toBeInTheDocument()
 })
 
 it('a failed chatStatus shows its error', async () => {
@@ -704,6 +770,7 @@ it('a failed chatStatus shows its error', async () => {
   const req = await replyWithChange(api)
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'failed',
@@ -719,11 +786,14 @@ it('Undo saves typed text first, then undoes the accept', async () => {
   const req = await replyWithChange(api)
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'accepted'
   })
-  rerender({ reviewState: { reviews: [], undoable: ['canon/mara.md'] } })
+  rerender({
+    reviewState: { reviews: [], undoable: [{ relPath: 'canon/mara.md', reviewId: REVIEW }] }
+  })
   vi.mocked(flushAll).mockImplementation(async () => {
     order.push('flush')
   })
@@ -741,11 +811,14 @@ it('a failed Undo shows the error', async () => {
   const req = await replyWithChange(api)
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'accepted'
   })
-  rerender({ reviewState: { reviews: [], undoable: ['canon/mara.md'] } })
+  rerender({
+    reviewState: { reviews: [], undoable: [{ relPath: 'canon/mara.md', reviewId: REVIEW }] }
+  })
   api.undoAccept.mockRejectedValue(new Error('The file changed since.'))
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('The file changed since.')
@@ -757,11 +830,14 @@ it('Undo clears only its own earlier error', async () => {
   const req = await replyWithChange(api)
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'accepted'
   })
-  rerender({ reviewState: { reviews: [], undoable: ['canon/mara.md'] } })
+  rerender({
+    reviewState: { reviews: [], undoable: [{ relPath: 'canon/mara.md', reviewId: REVIEW }] }
+  })
   const next = await sendMessage(api, 'and her brother?', 2)
   api.undoAccept.mockRejectedValueOnce(new Error('The file changed since.'))
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
@@ -786,6 +862,7 @@ it('the next message tells the model about the change', async () => {
   const req = await replyWithChange(api)
   fireReview({
     kind: 'chatStatus',
+    reviewId: REVIEW,
     chatId: req.chatId,
     relPath: 'canon/mara.md',
     status: 'accepted'

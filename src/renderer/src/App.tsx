@@ -319,7 +319,7 @@ function App(): React.JSX.Element {
         isProtected={isProtected((protection ?? at.protection).settings, selectedPath)}
         reloadToken={reloadToken}
         review={selectedReview}
-        undoable={reviewState.undoable.includes(selectedPath)}
+        undoable={reviewState.undoable.some((u) => u.relPath === selectedPath)}
       />
     )
   }

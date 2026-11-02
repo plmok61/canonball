@@ -15,14 +15,26 @@ export interface ReviewSummary {
   waiting: number
   waitingByChat: Record<string, number>
 }
+/** A file whose last Accept can still be undone, and the review that Accept came from. */
+export interface Undoable {
+  relPath: string
+  reviewId: string
+}
 export interface ReviewState {
   reviews: ReviewSummary[]
-  undoable: string[]
+  undoable: Undoable[]
 }
 export type ReviewEvent =
   | { kind: 'changed' }
   | { kind: 'fileWritten'; relPath: string }
-  | { kind: 'chatStatus'; chatId: string; relPath: string; status: ChangeStatus; error?: string }
+  | {
+      kind: 'chatStatus'
+      chatId: string
+      relPath: string
+      reviewId: string
+      status: ChangeStatus
+      error?: string
+    }
 export interface ChatTabs {
   open: string[]
   active: string | null
