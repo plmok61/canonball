@@ -114,7 +114,11 @@ function matchesAt(hay: string[], needle: string[], at: number): boolean {
  * file's edge is simply left out). Null when any spot is not
  * found exactly once, or two spots collide.
  */
-export function rebaseSpots(oldBase: string[], spots: RawSpot[], newBase: string[]): string[] | null {
+export function rebaseSpots(
+  oldBase: string[],
+  spots: RawSpot[],
+  newBase: string[]
+): string[] | null {
   const found: { start: number; end: number; added: string[] }[] = []
   for (const s of spots) {
     const left = s.baseStart > 0 ? [oldBase[s.baseStart - 1]] : []
