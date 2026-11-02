@@ -1,4 +1,4 @@
-/** The four file tools. They answer from the access layer; proposals are only made, never applied. */
+/** The four file tools. They answer from the access layer; suggested changes go to the review store and are never written here. */
 import { AccessDenied } from '../aiAccess'
 import type { AiAccess } from '../aiAccess'
 import { isPlainObject } from './adapter'
@@ -10,7 +10,7 @@ import type { FileChange } from '../../shared/changes'
 
 const READ_CAP = 100_000
 const SUGGESTED =
-  'Suggested. The writer will see an Accept/Reject card; nothing changes until they accept.'
+  'Suggested. The writer reviews the change inside the file and accepts or rejects it; nothing changes until they accept.'
 const FILE_ERROR = 'Something went wrong with that file.'
 
 export const FILE_TOOLS: ToolSpec[] = [

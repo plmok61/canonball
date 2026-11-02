@@ -91,7 +91,7 @@ export function sessionEndInstructions(opts: {
     `Replace [N] with ${opts.n} and [Date] with ${opts.date}, fill in every section from this conversation, and remove the HTML comments. Under What Was Written, list only files that were actually changed or suggested in this session. If nothing was, write "Nothing yet."`,
     `Then, for each decision the writer clearly locked in (not ideas still open), suggest one change to the matching canon/ file: one suggestion per decision, even when two decisions go to the same file. Skip decisions that canon already records. Use the canon/ file that fits best, or suggest a new one there if none fits.`,
     how,
-    `After the suggestions, tell the writer in one or two sentences what you suggested. They will accept or reject each card.`,
+    `After the suggestions, tell the writer in one or two sentences what you suggested. They review each change inside the file and accept or reject it.`,
     `Template:\n${opts.template}`
   ].join('\n\n')
 }

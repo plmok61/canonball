@@ -105,7 +105,7 @@ describe('file tools', () => {
     expect(r).toMatchObject({
       isError: false,
       content:
-        'Suggested. The writer will see an Accept/Reject card; nothing changes until they accept.'
+        'Suggested. The writer reviews the change inside the file and accepts or rejects it; nothing changes until they accept.'
     })
     expect(changes).toEqual([
       { relPath: 'notes/ideas.md', kind: 'edit', status: 'pending', reviewId: expect.any(String) }
