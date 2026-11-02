@@ -26,9 +26,9 @@ import { createSettingsStore, type SettingsStore } from './appSettings'
 import { parseLintRequest } from './grammar/grammarService'
 import { createSecretStore } from './ai/secrets'
 import { createAiConfig, type AiConfig } from './ai/aiConfig'
-import { listChats, loadChat, saveChat } from './chats'
+import { deleteChat, listChats, loadChat, saveChat, updateChangeStatus } from './chats'
 import { createChatService, type ChatService } from './ai/chatService'
-import { createProposalStore } from './ai/proposals'
+import { createReviewStore } from './ai/reviews'
 import {
   CHAT_ID_RE,
   CLOUD_PROVIDERS,
@@ -38,6 +38,7 @@ import {
   type CloudProvider,
   type ModelChoice
 } from '../shared/ai'
+import type { ChatTabs, ReviewEvent } from '../shared/reviews'
 import type {
   AppSettings,
   EntryKind,
@@ -75,15 +76,33 @@ function ai(): AiConfig {
   }))
 }
 
-/** The AI's pending suggestions, shared by the chat service (which makes them) and Accept/Reject. */
-const proposals = createProposalStore()
+/** The AI's waiting changes, shared by the chat service (which makes them) and the review actions. */
+function sendReviewEvent(ev: ReviewEvent): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed() && !w.webContents.isDestroyed()) {
+      w.webContents.send('canonball:reviewEvent', ev)
+    }
+  }
+}
+
+const reviews = createReviewStore({
+  events: {
+    changed: () => sendReviewEvent({ kind: 'changed' }),
+    fileWritten: (_root, relPath) => sendReviewEvent({ kind: 'fileWritten', relPath }),
+    chatStatus: (root, chatId, relPath, status, error) => {
+      // Main writes the decided status into the thread file; the renderer hears about it too.
+      updateChangeStatus(root, chatId, relPath, status, error).catch(() => undefined)
+      sendReviewEvent({ kind: 'chatStatus', chatId, relPath, status, error })
+    }
+  }
+})
 
 let chatService: ChatService | null = null
 function chat(): ChatService {
   return (chatService ??= createChatService({
     resolve: (p) => ai().resolve(p),
     fetch: (input, init) => fetch(input, init),
-    proposals
+    reviews
   }))
 }
 
@@ -169,7 +188,7 @@ async function openProject(root: string): Promise<ProjectInfo> {
   await flushTrash(root)
   if (currentRoot && currentRoot !== root) await flushTrash(currentRoot)
   cancelAllChats()
-  proposals.clear()
+  reviews.clear()
   currentRoot = root
   await updateSettings({ lastProjectRoot: root })
   return { root, name: basename(root), tree, protection: await loadProjectProtection(root) }
@@ -215,12 +234,14 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
     writeDoc(requireCurrentRoot(currentRoot, root), relPath, content)
   )
   ipcMain.handle('canonball:getProjectProtection', () => loadProjectProtection(requireRoot()))
-  ipcMain.handle('canonball:setProtectedPaths', (_e, root: string, paths: unknown) => {
+  ipcMain.handle('canonball:setProtectedPaths', async (_e, root: string, paths: unknown) => {
     const r = requireCurrentRoot(currentRoot, root)
     if (!Array.isArray(paths) || !paths.every((p) => typeof p === 'string')) {
       throw new Error('Invalid argument')
     }
-    return setProtectedPaths(r, paths)
+    const result = await setProtectedPaths(r, paths)
+    await reviews.rejectFiles(r, paths)
+    return result
   })
   ipcMain.handle('canonball:showTreeMenu', (e, items: unknown) => {
     if (!Array.isArray(items) || !items.every(isMenuItem)) throw new Error('Invalid argument')
@@ -268,14 +289,20 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
       return createEntry(r, kind as EntryKind, parentRel, name)
     }
   )
-  ipcMain.handle('canonball:renameEntry', (_e, root: unknown, relPath: unknown, name: unknown) => {
-    const r = rootArg(root)
-    if (typeof relPath !== 'string' || typeof name !== 'string') throw new Error('Invalid argument')
-    return renameEntry(r, relPath, name)
-  })
+  ipcMain.handle(
+    'canonball:renameEntry',
+    async (_e, root: unknown, relPath: unknown, name: unknown) => {
+      const r = rootArg(root)
+      if (typeof relPath !== 'string' || typeof name !== 'string')
+        throw new Error('Invalid argument')
+      const result = await renameEntry(r, relPath, name)
+      await reviews.rejectFiles(r, [relPath])
+      return result
+    }
+  )
   ipcMain.handle(
     'canonball:pasteEntries',
-    (_e, root: unknown, mode: unknown, relPaths: unknown, destRel: unknown) => {
+    async (_e, root: unknown, mode: unknown, relPaths: unknown, destRel: unknown) => {
       const r = rootArg(root)
       if (
         (mode !== 'copy' && mode !== 'move') ||
@@ -284,7 +311,9 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
       ) {
         throw new Error('Invalid argument')
       }
-      return pasteEntries(r, mode, relPaths, destRel)
+      const result = await pasteEntries(r, mode, relPaths, destRel)
+      if (mode === 'move') await reviews.rejectFiles(r, relPaths)
+      return result
     }
   )
   ipcMain.handle('canonball:duplicateEntries', (_e, root: unknown, relPaths: unknown) => {
@@ -294,19 +323,26 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
   })
   ipcMain.handle(
     'canonball:moveExact',
-    (_e, root: unknown, moves: unknown, restoreProtected: unknown) => {
+    async (_e, root: unknown, moves: unknown, restoreProtected: unknown) => {
       const r = rootArg(root)
       if (!Array.isArray(moves) || !moves.every(isMove)) throw new Error('Invalid argument')
       if (restoreProtected !== undefined && !isStringArray(restoreProtected)) {
         throw new Error('Invalid argument')
       }
-      return moveExact(r, moves, restoreProtected ?? [])
+      const result = await moveExact(r, moves, restoreProtected ?? [])
+      await reviews.rejectFiles(
+        r,
+        moves.map((m) => m.from)
+      )
+      return result
     }
   )
-  ipcMain.handle('canonball:trashEntries', (_e, root: unknown, relPaths: unknown) => {
+  ipcMain.handle('canonball:trashEntries', async (_e, root: unknown, relPaths: unknown) => {
     const r = rootArg(root)
     if (!isStringArray(relPaths)) throw new Error('Invalid argument')
-    return trashEntries(r, relPaths)
+    const result = await trashEntries(r, relPaths)
+    await reviews.rejectFiles(r, relPaths)
+    return result
   })
   ipcMain.handle('canonball:restoreEntries', (_e, root: unknown, items: unknown) => {
     const r = rootArg(root)
@@ -320,18 +356,22 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
   })
   ipcMain.handle(
     'canonball:changeProtectionMany',
-    (_e, root: unknown, kind: unknown, relPaths: unknown) => {
+    async (_e, root: unknown, kind: unknown, relPaths: unknown) => {
       const r = rootArg(root)
       if ((kind !== 'protect' && kind !== 'unprotect') || !isStringArray(relPaths)) {
         throw new Error('Invalid argument')
       }
-      return changeProtectionMany(r, kind, relPaths)
+      const result = await changeProtectionMany(r, kind, relPaths)
+      if (kind === 'protect') await reviews.rejectFiles(r, relPaths)
+      return result
     }
   )
-  ipcMain.handle('canonball:applyProtectionDelta', (_e, root: unknown, delta: unknown) => {
+  ipcMain.handle('canonball:applyProtectionDelta', async (_e, root: unknown, delta: unknown) => {
     const r = rootArg(root)
     if (!isDelta(delta)) throw new Error('Invalid argument')
-    return applyProtectionDelta(r, delta)
+    const result = await applyProtectionDelta(r, delta)
+    await reviews.rejectFiles(r, result.applied.added)
+    return result
   })
   ipcMain.handle('canonball:revealEntry', (_e, root: unknown, relPath: unknown) => {
     const r = rootArg(root)
@@ -375,15 +415,78 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
     if (typeof requestId !== 'string') throw new Error('Invalid argument')
     chat().cancel(requestId)
   })
-  ipcMain.handle('canonball:applyProposal', (_e, root: unknown, id: unknown) => {
-    if (typeof root !== 'string' || typeof id !== 'string' || !CHAT_ID_RE.test(id)) {
+  const relPathArg = (x: unknown): string => {
+    if (typeof x !== 'string') throw new Error('Invalid argument')
+    return x
+  }
+  const versionArg = (x: unknown): number => {
+    if (typeof x !== 'number' || !Number.isInteger(x)) throw new Error('Invalid argument')
+    return x
+  }
+  const spotArg = (x: unknown): string => {
+    if (typeof x !== 'string' || !/^s\d+$|^all$/.test(x)) throw new Error('Invalid argument')
+    return x
+  }
+  const chatIdArg = (x: unknown): string => {
+    if (typeof x !== 'string' || !CHAT_ID_RE.test(x)) throw new Error('Invalid argument')
+    return x
+  }
+  ipcMain.handle('canonball:getReview', (_e, root: unknown, relPath: unknown) => {
+    const r = rootArg(root)
+    return reviews.get(r, relPathArg(relPath))
+  })
+  ipcMain.handle(
+    'canonball:acceptChange',
+    (_e, root: unknown, relPath: unknown, version: unknown, spot: unknown) => {
+      const r = rootArg(root)
+      return reviews.accept(r, relPathArg(relPath), versionArg(version), spotArg(spot))
+    }
+  )
+  ipcMain.handle(
+    'canonball:rejectChange',
+    (_e, root: unknown, relPath: unknown, version: unknown, spot: unknown) => {
+      const r = rootArg(root)
+      return reviews.reject(r, relPathArg(relPath), versionArg(version), spotArg(spot))
+    }
+  )
+  ipcMain.handle('canonball:undoAccept', (_e, root: unknown, relPath: unknown) => {
+    const r = rootArg(root)
+    return reviews.undo(r, relPathArg(relPath))
+  })
+  ipcMain.handle('canonball:rejectChatChanges', (_e, root: unknown, chatId: unknown) => {
+    const r = rootArg(root)
+    return reviews.rejectChat(r, chatIdArg(chatId))
+  })
+  ipcMain.handle('canonball:rejectFileChanges', (_e, root: unknown, relPaths: unknown) => {
+    const r = rootArg(root)
+    if (!isStringArray(relPaths)) throw new Error('Invalid argument')
+    return reviews.rejectFiles(r, relPaths)
+  })
+  ipcMain.handle('canonball:getReviewState', (_e, root: unknown) => reviews.state(rootArg(root)))
+  ipcMain.handle('canonball:deleteChat', async (_e, root: unknown, id: unknown) => {
+    const r = rootArg(root)
+    const chatId = chatIdArg(id)
+    await reviews.rejectChat(r, chatId)
+    await deleteChat(r, chatId)
+  })
+  ipcMain.handle('canonball:getChatTabs', async (_e, root: unknown) => {
+    const r = rootArg(root)
+    return (await settings().load()).chatTabs[r] ?? { open: [], active: null }
+  })
+  ipcMain.handle('canonball:setChatTabs', async (_e, root: unknown, tabs: unknown) => {
+    const r = rootArg(root)
+    const t = tabs as ChatTabs | null
+    if (
+      !t ||
+      typeof t !== 'object' ||
+      !Array.isArray(t.open) ||
+      !t.open.every((id) => typeof id === 'string' && CHAT_ID_RE.test(id)) ||
+      (t.active !== null && (typeof t.active !== 'string' || !t.open.includes(t.active)))
+    ) {
       throw new Error('Invalid argument')
     }
-    return proposals.apply(requireCurrentRoot(currentRoot, root), id)
-  })
-  ipcMain.handle('canonball:rejectProposal', (_e, id: unknown) => {
-    if (typeof id !== 'string' || !CHAT_ID_RE.test(id)) throw new Error('Invalid argument')
-    proposals.reject(id)
+    const clean: ChatTabs = { open: [...new Set(t.open)], active: t.active }
+    await settings().update((s) => ({ ...s, chatTabs: { ...s.chatTabs, [r]: clean } }))
   })
   ipcMain.handle('canonball:listChats', () => listChats(requireRoot()))
   ipcMain.handle('canonball:loadChat', (_e, id: unknown) => {

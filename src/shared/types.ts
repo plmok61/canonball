@@ -8,6 +8,7 @@ import type {
   ModelChoice,
   ModelList
 } from './ai'
+import type { ChatTabs, ReviewEvent, ReviewState, ReviewView } from './reviews'
 import type { TreeMenuItem } from './treeMenuItems'
 export interface TreeNode {
   name: string
@@ -34,6 +35,7 @@ export interface AppSettings {
   lastProjectRoot: string | null
   theme: ThemeSetting
   ai: { localUrl: string | null; model: ModelChoice | null }
+  chatTabs: Record<string, ChatTabs>
 }
 
 export type TreeMenuKind = 'protect' | 'unprotect'
@@ -155,9 +157,18 @@ export interface CanonballApi {
   /** Starts a stream; events arrive on onChatEvent. */
   startChat(req: ChatRequest): Promise<void>
   cancelChat(requestId: string): Promise<void>
-  /** Rejects with 'Project changed', the expired copy, the changed copy, or a protection message. */
-  applyProposal(root: string, id: string): Promise<{ relPath: string }>
-  rejectProposal(id: string): Promise<void>
+  getReview(root: string, relPath: string): Promise<ReviewView | null>
+  /** `spot` is a spot id or 'all'. */
+  acceptChange(root: string, relPath: string, version: number, spot: string): Promise<void>
+  rejectChange(root: string, relPath: string, version: number, spot: string): Promise<void>
+  undoAccept(root: string, relPath: string): Promise<void>
+  rejectChatChanges(root: string, chatId: string): Promise<void>
+  rejectFileChanges(root: string, relPaths: string[]): Promise<void>
+  getReviewState(root: string): Promise<ReviewState>
+  onReviewEvent(handler: (e: ReviewEvent) => void): () => void
+  deleteChat(root: string, id: string): Promise<void>
+  getChatTabs(root: string): Promise<ChatTabs>
+  setChatTabs(root: string, tabs: ChatTabs): Promise<void>
   /** Saved chat threads of the open project, newest first. */
   listChats(): Promise<ChatSummary[]>
   loadChat(id: string): Promise<ChatThread>

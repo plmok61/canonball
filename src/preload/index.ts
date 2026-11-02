@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { CanonballApi, FlushResult, MenuCommand } from '../shared/types'
 import type { ChatEvent } from '../shared/ai'
+import type { ReviewEvent } from '../shared/reviews'
 import { cleanIpcError } from '../shared/ipcError'
 
 /** Every call to main goes through here, so the renderer sees main's message, not Electron's wrapper. */
@@ -74,8 +75,25 @@ const api: CanonballApi = {
   listModels: () => invoke('canonball:listModels'),
   startChat: (req) => invoke('canonball:startChat', req),
   cancelChat: (requestId) => invoke('canonball:cancelChat', requestId),
-  applyProposal: (root, id) => invoke('canonball:applyProposal', root, id),
-  rejectProposal: (id) => invoke('canonball:rejectProposal', id),
+  getReview: (root, relPath) => invoke('canonball:getReview', root, relPath),
+  acceptChange: (root, relPath, version, spot) =>
+    invoke('canonball:acceptChange', root, relPath, version, spot),
+  rejectChange: (root, relPath, version, spot) =>
+    invoke('canonball:rejectChange', root, relPath, version, spot),
+  undoAccept: (root, relPath) => invoke('canonball:undoAccept', root, relPath),
+  rejectChatChanges: (root, chatId) => invoke('canonball:rejectChatChanges', root, chatId),
+  rejectFileChanges: (root, relPaths) => invoke('canonball:rejectFileChanges', root, relPaths),
+  getReviewState: (root) => invoke('canonball:getReviewState', root),
+  onReviewEvent: (handler) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: ReviewEvent): void => handler(event)
+    ipcRenderer.on('canonball:reviewEvent', listener)
+    return () => {
+      ipcRenderer.removeListener('canonball:reviewEvent', listener)
+    }
+  },
+  deleteChat: (root, id) => invoke('canonball:deleteChat', root, id),
+  getChatTabs: (root) => invoke('canonball:getChatTabs', root),
+  setChatTabs: (root, tabs) => invoke('canonball:setChatTabs', root, tabs),
   listChats: () => invoke('canonball:listChats'),
   loadChat: (id) => invoke('canonball:loadChat', id),
   saveChat: (root, thread) => invoke('canonball:saveChat', root, thread),
