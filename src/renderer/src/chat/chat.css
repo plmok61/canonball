@@ -276,3 +276,188 @@
   color: var(--accent-warn);
   overflow-wrap: anywhere;
 }
+
+/* Tab bar: one tab per open chat, then ＋. Scrolls sideways when the tabs don't fit. */
+.cb-tabbar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-chat);
+}
+
+.cb-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.cb-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  padding: 0 4px 0 10px;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.cb-tab-on {
+  background: var(--bg);
+  color: var(--text-strong);
+}
+
+.cb-tab-title {
+  min-width: 0;
+  padding: 7px 0;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cb-tab-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.cb-tab-close,
+.cb-tab-new {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.cb-tab-new {
+  padding: 0 10px;
+}
+
+.cb-tab-close:hover,
+.cb-tab-new:hover {
+  color: var(--text-strong);
+}
+
+.cb-chat-tabpanel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cb-chat-tabpanel[hidden] {
+  display: none;
+}
+
+/* Asked before closing a tab whose chat has changes waiting. */
+.cb-close-prompt {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.cb-close-prompt p {
+  margin: 0 0 6px;
+}
+
+.cb-close-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* History: every chat in the project, newest first. */
+.cb-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50%;
+  padding: 8px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.cb-history-search {
+  font: inherit;
+}
+
+.cb-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cb-history-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cb-history-open {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cb-history-open:hover {
+  color: var(--text-strong);
+}
+
+.cb-history-delete {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.cb-history-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 6px;
+  color: var(--text-strong);
+}
+
+.cb-history-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.cb-history-error {
+  margin: 0;
+  padding: 0 2px 6px;
+  color: var(--accent-warn);
+}
+
+.cb-history-empty {
+  margin: 0;
+  color: var(--text-muted);
+}

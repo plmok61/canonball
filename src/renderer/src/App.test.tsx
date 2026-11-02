@@ -15,31 +15,6 @@ import App from './App'
 import { flushAll } from './editor/saveRegistry'
 import { menuFor } from '../../shared/treeMenuItems'
 
-// The chat panel is rebuilt in a later task; App is tested against the props it hands it.
-const chat = vi.hoisted(() => ({
-  props: null as null | {
-    root: string
-    reviewState?: { reviews: unknown[]; undoable: string[] }
-    onOpenReview?: (relPath: string) => void
-    onOpenSettings(): void
-  }
-}))
-vi.mock('./chat/ChatPanel', () => ({
-  ChatPanel: (props: NonNullable<typeof chat.props>) => {
-    chat.props = props
-    return (
-      <div>
-        <p>Add an AI connection in Settings to start chatting.</p>
-        <button type="button" aria-label="AI settings" onClick={props.onOpenSettings} />
-        <label>
-          Message
-          <textarea />
-        </label>
-      </div>
-    )
-  }
-}))
-
 vi.mock('./editor/saveRegistry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./editor/saveRegistry')>()),
   flushAll: vi.fn()
@@ -86,7 +61,9 @@ function stub(
   | 'refreshTree'
   | 'getReviewState'
   | 'rejectFileChanges'
-  | 'getReview',
+  | 'getReview'
+  | 'listChats'
+  | 'loadChat',
   Mock
 > {
   const info = { root: '/p', name: 'p', tree: [], protection: noProtection }
@@ -105,6 +82,10 @@ function stub(
     listModels: vi.fn().mockResolvedValue({ models: [], errors: [] }),
     listChats: vi.fn().mockResolvedValue([]),
     loadChat: vi.fn(),
+    getChatTabs: vi.fn().mockResolvedValue({ open: [], active: null }),
+    setChatTabs: vi.fn().mockResolvedValue(undefined),
+    deleteChat: vi.fn().mockResolvedValue(undefined),
+    rejectChatChanges: vi.fn().mockResolvedValue(undefined),
     saveChat: vi.fn().mockResolvedValue(undefined),
     startChat: vi.fn().mockResolvedValue(undefined),
     cancelChat: vi.fn().mockResolvedValue(undefined),
@@ -161,7 +142,6 @@ afterEach(() => {
   cleanup()
   menu = null
   reviewHandlers = []
-  chat.props = null
 })
 
 it('renders tree, editor and chat panels', async () => {
@@ -170,7 +150,8 @@ it('renders tree, editor and chat panels', async () => {
   expect(await screen.findByTestId('tree-panel')).toBeInTheDocument()
   expect(screen.getByTestId('editor-panel')).toBeInTheDocument()
   const chat = screen.getByTestId('chat-panel')
-  expect(within(chat).getByLabelText('Message')).toBeInTheDocument()
+  expect(await within(chat).findByLabelText('Message')).toBeInTheDocument()
+  expect(within(chat).getByRole('tab', { name: 'New chat' })).toBeInTheDocument()
   expect(
     await within(chat).findByText('Add an AI connection in Settings to start chatting.')
   ).toBeInTheDocument()
@@ -1239,14 +1220,41 @@ const VIEW_A = {
   spots: [{ id: 's0', baseStart: 0, baseEnd: 1, removed: ['old\n'], added: ['new\n'], owners: [] }]
 }
 
+const CHAT_ID = '11111111-1111-4111-8111-111111111111'
+
+/** A saved chat whose reply changed `relPath`, waiting on that chat. */
+function chatChanged(
+  api: ReturnType<typeof actionProject>,
+  state: ReviewState,
+  relPath: string,
+  kind: 'edit' | 'create' = 'edit'
+): void {
+  for (const r of state.reviews) r.waitingByChat = { [CHAT_ID]: 1 }
+  const at = '2026-10-01T00:00:00.000Z'
+  api.listChats.mockResolvedValue([{ id: CHAT_ID, title: 'Mara', updatedAt: at }])
+  api.loadChat.mockResolvedValue({
+    version: 1,
+    id: CHAT_ID,
+    title: 'Mara',
+    createdAt: at,
+    updatedAt: at,
+    messages: [
+      { role: 'user', content: 'update it', at },
+      { role: 'assistant', content: 'Done.', at, changes: [{ relPath, kind, status: 'pending' }] }
+    ]
+  })
+}
+
 it('the chat panel gets the review state, and Review opens the file', async () => {
   Element.prototype.scrollIntoView = vi.fn()
   const api = actionProject()
   const state = reviewing(api, ['notes/a.md'])
+  chatChanged(api, state, 'notes/a.md')
   api.getReview.mockResolvedValue(VIEW_A)
   render(<App />)
-  await waitFor(() => expect(chat.props?.reviewState).toEqual(state))
-  act(() => chat.props!.onOpenReview!('notes/a.md'))
+  const chat = await screen.findByTestId('chat-panel')
+  expect(await within(chat).findByText('1 waiting')).toBeInTheDocument()
+  fireEvent.click(within(chat).getByRole('button', { name: 'Review' }))
   expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
   expect(pathLabel()).toHaveTextContent('notes/a.md')
   expect(screen.getByText('a').closest('[role="treeitem"]')).toHaveAttribute(
@@ -1259,7 +1267,8 @@ it('the chat panel gets the review state, and Review opens the file', async () =
 it('a new-file review shows the review pane in place of the editor', async () => {
   Element.prototype.scrollIntoView = vi.fn()
   const api = actionProject()
-  reviewing(api, ['notes/new.md'], 'create')
+  const state = reviewing(api, ['notes/new.md'], 'create')
+  chatChanged(api, state, 'notes/new.md', 'create')
   api.getReview.mockResolvedValue({
     relPath: 'notes/new.md',
     kind: 'create',
@@ -1268,8 +1277,8 @@ it('a new-file review shows the review pane in place of the editor', async () =>
     spots: [{ id: 's0', baseStart: 0, baseEnd: 0, removed: [], added: ['Fresh.\n'], owners: [] }]
   })
   render(<App />)
-  await waitFor(() => expect(chat.props?.reviewState?.reviews).toHaveLength(1))
-  act(() => chat.props!.onOpenReview!('notes/new.md'))
+  const chat = await screen.findByTestId('chat-panel')
+  fireEvent.click(await within(chat).findByRole('button', { name: 'Review' }))
   expect(await screen.findByText('AI suggested this new file')).toBeInTheDocument()
   expect(api.getReview).toHaveBeenCalledWith('/p', 'notes/new.md')
   expect(api.readDoc).not.toHaveBeenCalledWith('notes/new.md')
@@ -1561,7 +1570,8 @@ it('actions on files with no review do not warn', async () => {
   })
   api.showTreeMenu.mockResolvedValueOnce('trash')
   render(<App />)
-  await waitFor(() => expect(chat.props?.reviewState?.reviews).toHaveLength(1))
+  await waitFor(() => expect(api.getReviewState).toHaveBeenCalled())
+  await act(async () => {})
   await rightClick('Project', 'notes')
   await waitFor(() => expect(api.trashEntries).toHaveBeenCalled())
   expect(api.confirmDialog).toHaveBeenCalledTimes(1)

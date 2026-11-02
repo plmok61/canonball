@@ -12,9 +12,9 @@ import type {
   ChatThread,
   ModelList
 } from '../../../shared/ai'
-import type { ReviewState } from '../../../shared/reviews'
+import type { ChatTabs, ReviewState } from '../../../shared/reviews'
 
-// Per-thread behaviour is tested in ChatTab.test.tsx; this covers the header around one tab.
+// Per-thread behaviour is tested in ChatTab.test.tsx; this covers the header and the tabs.
 
 const status = (over: Partial<AiStatus> = {}): AiStatus => ({
   keys: { anthropic: true, openai: true, google: false },
@@ -42,7 +42,8 @@ beforeEach(() => {
   vi.mocked(flushAll).mockReset().mockResolvedValue(undefined)
 })
 
-let emit: ((e: ChatEvent) => void) | null = null
+/** Every mounted tab listens; each ignores events for other requests. */
+let chatHandlers: ((e: ChatEvent) => void)[] = []
 
 type Api = Record<
   | 'getAiStatus'
@@ -54,6 +55,11 @@ type Api = Record<
   | 'loadChat'
   | 'saveChat'
   | 'undoAccept'
+  | 'getChatTabs'
+  | 'setChatTabs'
+  | 'deleteChat'
+  | 'rejectChatChanges'
+  | 'writeDoc'
   | 'onChatEvent'
   | 'onReviewEvent',
   Mock
@@ -65,6 +71,7 @@ function stub(
     models?: ModelList
     chats?: ChatSummary[]
     threads?: Record<string, ChatThread>
+    tabs?: ChatTabs
   } = {}
 ): Api {
   const s = opts.status ?? status()
@@ -82,10 +89,15 @@ function stub(
     }),
     saveChat: vi.fn().mockResolvedValue(undefined),
     undoAccept: vi.fn().mockResolvedValue(undefined),
+    getChatTabs: vi.fn().mockResolvedValue(opts.tabs ?? { open: [], active: null }),
+    setChatTabs: vi.fn().mockResolvedValue(undefined),
+    deleteChat: vi.fn().mockResolvedValue(undefined),
+    rejectChatChanges: vi.fn().mockResolvedValue(undefined),
+    writeDoc: vi.fn().mockResolvedValue(undefined),
     onChatEvent: vi.fn((handler: (e: ChatEvent) => void) => {
-      emit = handler
+      chatHandlers.push(handler)
       return () => {
-        if (emit === handler) emit = null
+        chatHandlers = chatHandlers.filter((h) => h !== handler)
       }
     }),
     onReviewEvent: vi.fn(() => () => {})
@@ -96,26 +108,43 @@ function stub(
 
 afterEach(() => {
   cleanup()
-  emit = null
+  chatHandlers = []
   vi.restoreAllMocks()
 })
 
+/** The tab on screen; hidden tabs stay mounted but have no role in the tree. */
+const shownTab = (): HTMLElement => screen.getByRole('tabpanel')
+
 async function sendMessage(api: Api, text: string): Promise<ChatRequest> {
-  const box = await screen.findByLabelText('Message')
   await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('openai:gpt-a'))
+  const box = await within(shownTab()).findByLabelText('Message')
+  const before = api.startChat.mock.calls.length
   fireEvent.change(box, { target: { value: text } })
   fireEvent.keyDown(box, { key: 'Enter' })
-  await waitFor(() => expect(api.startChat).toHaveBeenCalledTimes(1))
-  return api.startChat.mock.calls[0][0] as ChatRequest
+  await waitFor(() => expect(api.startChat).toHaveBeenCalledTimes(before + 1))
+  return api.startChat.mock.calls[before][0] as ChatRequest
 }
 
 const fire = (e: ChatEvent): void => {
-  act(() => emit!(e))
+  act(() => {
+    for (const h of [...chatHandlers]) h(e)
+  })
 }
 
 const panel = (over: Partial<React.ComponentProps<typeof ChatPanel>> = {}): React.JSX.Element => (
-  <ChatPanel root="/p" aiVersion={0} onOpenSettings={vi.fn()} {...over} />
+  <ChatPanel
+    root="/p"
+    aiVersion={0}
+    reviewState={{ reviews: [], undoable: [] }}
+    onOpenSettings={vi.fn()}
+    onOpenReview={vi.fn()}
+    {...over}
+  />
 )
+
+const tabNames = (): string[] => screen.getAllByRole('tab').map((t) => t.textContent ?? '')
+const selectedTab = (): HTMLElement =>
+  screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true')!
 
 it('lists models grouped by provider and saves the choice', async () => {
   const api = stub()
@@ -196,14 +225,18 @@ it('prompts to add a connection when none is configured', async () => {
   expect(onOpenSettings).toHaveBeenCalledTimes(2)
 })
 
-const older: ChatThread = {
+const A = '11111111-1111-4111-8111-111111111111'
+const B = '22222222-2222-4222-8222-222222222222'
+const C = '33333333-3333-4333-8333-333333333333'
+
+const threadA: ChatThread = {
   version: 1,
-  id: '11111111-1111-4111-8111-111111111111',
-  title: 'Older chat',
+  id: A,
+  title: 'Mara’s family',
   createdAt: '2026-10-01T00:00:00.000Z',
   updatedAt: '2026-10-01T00:00:00.000Z',
   messages: [
-    { role: 'user', content: 'old question', at: '2026-10-01T00:00:00.000Z' },
+    { role: 'user', content: 'who are her parents', at: '2026-10-01T00:00:00.000Z' },
     {
       role: 'assistant',
       content: 'I updated her note.',
@@ -212,68 +245,333 @@ const older: ChatThread = {
     }
   ]
 }
-const newest: ChatThread = {
+const threadB: ChatThread = {
   version: 1,
-  id: '22222222-2222-4222-8222-222222222222',
-  title: 'Newest chat',
+  id: B,
+  title: 'Harbor timeline',
   createdAt: '2026-10-02T00:00:00.000Z',
   updatedAt: '2026-10-02T00:00:00.000Z',
-  messages: [{ role: 'user', content: 'new question', at: '2026-10-02T00:00:00.000Z' }]
+  messages: [{ role: 'user', content: 'when did the harbor flood', at: '2026-10-02T00:00:00.000Z' }]
 }
-const summaries: ChatSummary[] = [newest, older].map(({ id, title, updatedAt }) => ({
-  id,
-  title,
-  updatedAt
-}))
-const threads = { [older.id]: older, [newest.id]: newest }
+const summary = (t: ChatThread): ChatSummary => ({
+  id: t.id,
+  title: t.title,
+  updatedAt: t.updatedAt
+})
+/** Newest first, as listChats returns them. */
+const summaries: ChatSummary[] = [summary(threadB), summary(threadA)]
+const threads = { [A]: threadA, [B]: threadB }
 
-it('opens the newest saved chat, and choosing a thread loads it', async () => {
-  const api = stub({ chats: summaries, threads })
+const waitingOnA: ReviewState = {
+  reviews: [
+    {
+      relPath: 'canon/mara.md',
+      kind: 'edit',
+      version: 1,
+      waiting: 2,
+      waitingByChat: { [A]: 2 }
+    }
+  ],
+  undoable: []
+}
+
+it('opens remembered tabs and activates the remembered one', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: B } })
   render(panel())
-  expect(
-    await within(await screen.findByRole('log')).findByText('new question')
-  ).toBeInTheDocument()
-  expect(api.loadChat).toHaveBeenCalledWith(newest.id)
-  const chat = screen.getByLabelText('Chat')
-  expect(chat).toHaveValue(newest.id)
-  expect(
-    within(chat)
-      .getAllByRole('option')
-      .map((o) => o.textContent)
-  ).toEqual(['Newest chat', 'Older chat', 'New chat'])
-  fireEvent.change(chat, { target: { value: older.id } })
-  expect(await within(screen.getByRole('log')).findByText('old question')).toBeInTheDocument()
-  expect(chat).toHaveValue(older.id)
-  fireEvent.change(chat, { target: { value: '' } })
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  expect(selectedTab()).toHaveTextContent('Harbor timeline')
+  expect(await within(shownTab()).findByText('when did the harbor flood')).toBeInTheDocument()
+  expect(within(shownTab()).queryByText('who are her parents')).toBeNull()
+  expect(api.getChatTabs).toHaveBeenCalledWith('/p')
+  expect(api.loadChat).toHaveBeenCalledWith(A)
+  expect(api.loadChat).toHaveBeenCalledWith(B)
+  // Clicking a tab switches to it.
+  fireEvent.click(screen.getByRole('tab', { name: 'Mara’s family' }))
+  expect(selectedTab()).toHaveTextContent('Mara’s family')
+  expect(within(shownTab()).getByText('who are her parents')).toBeInTheDocument()
+})
+
+it('drops a remembered chat that no longer exists', async () => {
+  stub({ chats: summaries, threads, tabs: { open: [C, A], active: C } })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  expect(selectedTab()).toHaveTextContent('Mara’s family')
+  expect(await within(shownTab()).findByText('who are her parents')).toBeInTheDocument()
+})
+
+it('with nothing remembered, opens the newest chat', async () => {
+  stub({ chats: summaries, threads })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  expect(await within(shownTab()).findByText('when did the harbor flood')).toBeInTheDocument()
+})
+
+it('with no chats at all, opens one empty tab', async () => {
+  stub()
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['New chat']))
+  expect(selectedTab()).toHaveTextContent('New chat')
+  expect(screen.getByRole('tablist')).toBeInTheDocument()
+})
+
+it('new chat opens a tab and switches to it', async () => {
+  stub({ chats: summaries, threads })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+  expect(screen.getAllByRole('tab')).toHaveLength(2)
+  expect(selectedTab()).toHaveTextContent('New chat')
+  expect(within(shownTab()).queryByText('when did the harbor flood')).toBeNull()
+})
+
+it('a new chat takes its title once saved', async () => {
+  const api = stub()
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['New chat']))
+  await sendMessage(api, 'Who is the villain?')
+  await waitFor(() => expect(tabNames()).toEqual(['Who is the villain?']))
+  const id = (api.saveChat.mock.calls[0][1] as ChatThread).id
   await waitFor(() =>
-    expect(within(screen.getByRole('log')).queryByText('old question')).toBeNull()
+    expect(api.setChatTabs).toHaveBeenCalledWith('/p', { open: [id], active: id })
   )
-  expect(chat).toHaveValue('')
+})
+
+it('closing the last tab leaves one empty tab', async () => {
+  stub({ chats: summaries, threads })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  fireEvent.click(screen.getByRole('button', { name: 'Close Harbor timeline' }))
+  await waitFor(() => expect(tabNames()).toEqual(['New chat']))
+  expect(selectedTab()).toHaveTextContent('New chat')
+})
+
+it('closing the active tab activates the one to its right, else its left', async () => {
+  stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+  expect(selectedTab()).toHaveTextContent('New chat')
+  fireEvent.click(screen.getByRole('tab', { name: 'Harbor timeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Close Harbor timeline' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'New chat']))
+  expect(selectedTab()).toHaveTextContent('New chat')
+  fireEvent.click(screen.getByRole('button', { name: 'Close New chat' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  expect(selectedTab()).toHaveTextContent('Mara’s family')
+})
+
+it('closing a tab with waiting changes asks first; Reject them rejects that chat', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
+  render(panel({ reviewState: waitingOnA }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  await within(shownTab()).findByText('who are her parents')
+  fireEvent.click(screen.getByRole('button', { name: 'Close Mara’s family' }))
+  const prompt = screen.getByRole('alertdialog')
+  expect(prompt).toHaveTextContent(
+    'This chat has changes waiting for review. Keep them waiting, or reject them?'
+  )
+  expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline'])
+  fireEvent.click(within(prompt).getByRole('button', { name: 'Reject them' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  expect(api.rejectChatChanges).toHaveBeenCalledWith('/p', A)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('Keep waiting closes without rejecting; Cancel keeps the tab', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
+  render(panel({ reviewState: waitingOnA }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  await within(shownTab()).findByText('who are her parents')
+  fireEvent.click(screen.getByRole('button', { name: 'Close Mara’s family' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline'])
+  fireEvent.click(screen.getByRole('button', { name: 'Close Mara’s family' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Keep waiting' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  expect(api.rejectChatChanges).not.toHaveBeenCalled()
+})
+
+it('closing a tab with nothing waiting does not ask', async () => {
+  stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
+  render(panel({ reviewState: waitingOnA }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  fireEvent.click(screen.getByRole('button', { name: 'Close Harbor timeline' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('closing a replying tab stops its reply', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: B } })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  await within(shownTab()).findByText('when did the harbor flood')
+  const req = await sendMessage(api, 'and after?')
+  fire({ requestId: req.requestId, kind: 'delta', text: 'In spring' })
+  fireEvent.click(screen.getByRole('button', { name: 'Close Harbor timeline' }))
+  await waitFor(() => expect(api.cancelChat).toHaveBeenCalledWith(req.requestId))
+  expect(tabNames()).toEqual(['Mara’s family'])
+  // The stopped reply is saved before the tab goes.
+  fire({ requestId: req.requestId, kind: 'done', stopped: true })
+  await waitFor(() => {
+    const last = api.saveChat.mock.calls.at(-1)![1] as ChatThread
+    expect(last.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'In spring' })
+  })
+  expect(within(shownTab()).getByText('who are her parents')).toBeInTheDocument()
+})
+
+it('a reply keeps running in a background tab and shows a dot', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: B } })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  await within(shownTab()).findByText('when did the harbor flood')
+  const req = await sendMessage(api, 'and after?')
+  expect(await screen.findByLabelText('Replying')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('tab', { name: 'Mara’s family' }))
+  fire({ requestId: req.requestId, kind: 'delta', text: 'In spring' })
+  expect(screen.getByLabelText('Replying')).toBeInTheDocument()
+  expect(api.cancelChat).not.toHaveBeenCalled()
+  // Another tab can send while that reply runs.
+  const other = await sendMessage(api, 'her mother?')
+  expect(other.chatId).toBe(A)
+  await waitFor(() => expect(screen.getAllByLabelText('Replying')).toHaveLength(2))
+  fire({ requestId: req.requestId, kind: 'done', stopped: false })
+  await waitFor(() => expect(screen.getAllByLabelText('Replying')).toHaveLength(1))
+  fireEvent.click(screen.getByRole('tab', { name: 'Harbor timeline' }))
+  expect(within(shownTab()).getByText('In spring')).toBeInTheDocument()
+})
+
+it('saves open tabs to the app settings, never to the project', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A], active: A } })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Harbor timeline' }))
+  await waitFor(() =>
+    expect(api.setChatTabs).toHaveBeenCalledWith('/p', { open: [A, B], active: B })
+  )
+  // An unsaved tab is not remembered.
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
+  await waitFor(() =>
+    expect(api.setChatTabs).toHaveBeenLastCalledWith('/p', { open: [A, B], active: null })
+  )
+  expect(api.writeDoc).not.toHaveBeenCalled()
   expect(api.saveChat).not.toHaveBeenCalled()
 })
 
-it('a new chat joins the picker once saved', async () => {
-  const api = stub()
+it('history lists chats newest first, filters by title and opens a chat as a tab', async () => {
+  stub({ chats: summaries, threads, tabs: { open: [A], active: A } })
   render(panel())
-  await sendMessage(api, 'Who is the villain?')
-  await waitFor(() => expect(api.saveChat).toHaveBeenCalledTimes(1))
-  const id = (api.saveChat.mock.calls[0][1] as ChatThread).id
-  const chat = screen.getByLabelText('Chat')
-  await waitFor(() => expect(chat).toHaveValue(id))
-  expect(within(chat).getByRole('option', { name: 'Who is the villain?' })).toBeInTheDocument()
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  const toggle = screen.getByRole('button', { name: 'Chat history' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const list = screen.getByRole('list', { name: 'Chat history' })
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((li) => within(li).getAllByRole('button')[0].textContent)
+  ).toEqual(['Harbor timeline', 'Mara’s family'])
+  fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'HARBOR' } })
+  expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+  fireEvent.click(within(list).getByRole('button', { name: 'Harbor timeline' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  expect(selectedTab()).toHaveTextContent('Harbor timeline')
+  expect(await within(shownTab()).findByText('when did the harbor flood')).toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: 'Chat history' })).toBeNull()
+  // A chat that's already open switches to its tab instead.
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Mara’s family' }))
+  expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline'])
+  expect(selectedTab()).toHaveTextContent('Mara’s family')
 })
 
-it('switching threads and Brainstorm are disabled while streaming', async () => {
+it('deleting from history asks, then removes the file and closes its tab', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
+  render(panel({ reviewState: waitingOnA }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  await within(shownTab()).findByText('who are her parents')
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Mara’s family' }))
+  expect(
+    screen.getByText('Delete this chat? Its changes waiting for review will be rejected.')
+  ).toBeInTheDocument()
+  expect(api.deleteChat).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith('/p', A))
+  expect(api.rejectChatChanges).toHaveBeenCalledWith('/p', A)
+  expect(api.rejectChatChanges.mock.invocationCallOrder[0]).toBeLessThan(
+    api.deleteChat.mock.invocationCallOrder[0]
+  )
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  const list = screen.getByRole('list', { name: 'Chat history' })
+  await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1))
+  expect(within(list).queryByText('Mara’s family')).toBeNull()
+  expect(api.setChatTabs).toHaveBeenLastCalledWith('/p', { open: [B], active: B })
+})
+
+it('deleting a chat with nothing waiting asks plainly and never rejects', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A], active: A } })
+  render(panel())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Harbor timeline' }))
+  expect(screen.getByText('Delete this chat?')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByText('Delete this chat?')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Harbor timeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith('/p', B))
+  expect(api.rejectChatChanges).not.toHaveBeenCalled()
+  expect(tabNames()).toEqual(['Mara’s family'])
+})
+
+it('deleting an open chat waits for its saves first', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [B], active: B } })
+  let finishSave: () => void = () => {}
+  render(panel())
+  await within(await screen.findByRole('tabpanel')).findByText('when did the harbor flood')
+  api.saveChat.mockReturnValueOnce(new Promise<void>((r) => (finishSave = r)))
+  await sendMessage(api, 'and after?')
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Harbor timeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(api.cancelChat).toHaveBeenCalled())
+  await act(async () => {})
+  expect(api.deleteChat).not.toHaveBeenCalled()
+  const req = api.startChat.mock.calls[0][0] as ChatRequest
+  fire({ requestId: req.requestId, kind: 'done', stopped: true })
+  await act(async () => finishSave())
+  await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith('/p', B))
+  expect(api.deleteChat.mock.invocationCallOrder[0]).toBeGreaterThan(
+    api.saveChat.mock.invocationCallOrder.at(-1)!
+  )
+  await waitFor(() => expect(tabNames()).toEqual(['New chat']))
+})
+
+it('Brainstorm opens the session form in a new tab', async () => {
   const api = stub({ chats: summaries, threads })
   render(panel())
-  await screen.findByText('new question')
-  const req = await sendMessage(api, 'more')
-  expect(screen.getByLabelText('Chat')).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Start a brainstorm session' })).toBeDisabled()
-  fire({ requestId: req.requestId, kind: 'delta', text: 'Hello' })
-  fire({ requestId: req.requestId, kind: 'done', stopped: false })
-  expect(screen.getByLabelText('Chat')).toBeEnabled()
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+  await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('openai:gpt-a'))
+  fireEvent.click(screen.getByRole('button', { name: 'Start a brainstorm session' }))
+  expect(tabNames()).toEqual(['Harbor timeline', 'New chat'])
+  expect(selectedTab()).toHaveTextContent('New chat')
+  expect(
+    within(shownTab()).getByRole('form', { name: 'Start a brainstorm session' })
+  ).toBeInTheDocument()
+  expect(within(shownTab()).queryByText('when did the harbor flood')).toBeNull()
+  expect(api.startChat).not.toHaveBeenCalled()
+})
+
+it('Brainstorm stays available while another tab replies', async () => {
+  const api = stub({ chats: summaries, threads })
+  render(panel())
+  await within(await screen.findByRole('tabpanel')).findByText('when did the harbor flood')
+  await sendMessage(api, 'more')
   expect(screen.getByRole('button', { name: 'Start a brainstorm session' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
 })
 
 it('Brainstorm is disabled when no model is chosen', async () => {
@@ -283,51 +581,26 @@ it('Brainstorm is disabled when no model is chosen', async () => {
   expect(screen.getByRole('button', { name: 'Start a brainstorm session' })).toBeDisabled()
 })
 
-it('Brainstorm opens the session form over the current thread', async () => {
-  const api = stub({ chats: summaries, threads })
+it('tabs follow the tab pattern and arrow keys move between them', async () => {
+  stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
   render(panel())
-  await screen.findByText('new question')
-  await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('openai:gpt-a'))
-  fireEvent.click(screen.getByRole('button', { name: 'Start a brainstorm session' }))
-  expect(
-    await screen.findByRole('form', { name: 'Start a brainstorm session' })
-  ).toBeInTheDocument()
-  expect(await screen.findByText('new question')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(screen.queryByRole('form')).toBeNull()
-  expect(screen.getByLabelText('Message')).toBeInTheDocument()
-  expect(api.startChat).not.toHaveBeenCalled()
-})
-
-it('picking another thread closes the form', async () => {
-  stub({ chats: summaries, threads })
-  render(panel())
-  await screen.findByText('new question')
-  await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('openai:gpt-a'))
-  fireEvent.click(screen.getByRole('button', { name: 'Start a brainstorm session' }))
-  await screen.findByRole('form', { name: 'Start a brainstorm session' })
-  fireEvent.change(screen.getByLabelText('Chat'), { target: { value: older.id } })
-  expect(await screen.findByText('old question')).toBeInTheDocument()
-  expect(screen.queryByRole('form')).toBeNull()
-  expect(screen.getByLabelText('Message')).toBeInTheDocument()
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  const [first, second] = screen.getAllByRole('tab')
+  expect(first).toHaveAttribute('aria-selected', 'true')
+  expect(second).toHaveAttribute('aria-selected', 'false')
+  expect(first).toHaveAttribute('aria-controls', shownTab().id)
+  fireEvent.keyDown(first, { key: 'ArrowRight' })
+  expect(screen.getByRole('tab', { name: 'Harbor timeline' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(screen.getByRole('tab', { name: 'Harbor timeline' })).toHaveFocus()
 })
 
 it('passes the review state and Review through to the tab', async () => {
-  stub({ chats: [summaries[1]], threads })
+  stub({ chats: [summary(threadA)], threads })
   const onOpenReview = vi.fn()
-  const reviewState: ReviewState = {
-    reviews: [
-      {
-        relPath: 'canon/mara.md',
-        kind: 'edit',
-        version: 1,
-        waiting: 2,
-        waitingByChat: { [older.id]: 2 }
-      }
-    ],
-    undoable: []
-  }
-  render(panel({ reviewState, onOpenReview }))
+  render(panel({ reviewState: waitingOnA, onOpenReview }))
   expect(await screen.findByText('2 waiting')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   expect(onOpenReview).toHaveBeenCalledWith('canon/mara.md')

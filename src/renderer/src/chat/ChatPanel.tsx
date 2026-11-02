@@ -1,62 +1,150 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AiStatus, ChatSummary, ModelList } from '../../../shared/ai'
-import type { ReviewState } from '../../../shared/reviews'
+import type { ChatTabs, ReviewState } from '../../../shared/reviews'
 import { ChatHeader } from './ChatHeader'
-import { hasConnection, message, parseChoice } from './chatPanelState'
+import { hasConnection, hasWaitingFor, message, parseChoice, tabElementId } from './chatPanelState'
 import { ChatTab, type ChatTabHandle } from './ChatTab'
+import { ClosePrompt } from './ClosePrompt'
+import { History } from './History'
+import { TabBar } from './TabBar'
 import './chat.css'
 
 interface Props {
   root: string
   /** Bumped when an AI connection changes; models are fetched again. */
   aiVersion: number
-  onOpenSettings(): void
   /** The project's waiting reviews. */
-  reviewState?: ReviewState
+  reviewState: ReviewState
+  onOpenSettings(): void
   /** Open a file with changes waiting in the editor. */
-  onOpenReview?(relPath: string): void
+  onOpenReview(relPath: string): void
 }
 
-const EMPTY_REVIEWS: ReviewState = { reviews: [], undoable: [] }
-const noReview = (): void => {}
-
-/** The tab on screen. A new `key` remounts it. */
-interface Shown {
-  key: number
+interface Tab {
+  tabId: string
+  /** null until the chat's first save. */
   chatId: string | null
+  title: string
+  busy: boolean
+  /** Open the session form when the tab mounts. */
   startSession: boolean
+  /**
+   * Off the tab bar, still mounted (hidden) until its reply has stopped and its saves
+   * have finished.
+   */
+  closing: boolean
 }
+
+interface Tabs {
+  tabs: Tab[]
+  activeTabId: string | null
+}
+
+const NEW_TITLE = 'New chat'
+
+let nextTab = 0
+const makeTab = (chatId: string | null, title = NEW_TITLE, startSession = false): Tab => ({
+  tabId: `t${++nextTab}`,
+  chatId,
+  title,
+  busy: false,
+  startSession,
+  closing: false
+})
+
+const panelId = (tabId: string): string => `cb-chat-panel-${tabId}`
+
+const open = (s: Tabs): Tab[] => s.tabs.filter((t) => !t.closing)
 
 /**
- * Interim panel: the header plus one ChatTab for the chosen thread.
- * (A later task turns this into the tab container.)
+ * Takes a tab off the bar: the tab to its right becomes active, or the one to its left.
+ * `keep` leaves it mounted (closing) rather than unmounting it. The panel always has a tab.
  */
+function takeOff(s: Tabs, tabId: string, keep: boolean): Tabs {
+  const shown = open(s)
+  const index = shown.findIndex((t) => t.tabId === tabId)
+  if (index < 0) return s
+  const rest = shown.filter((t) => t.tabId !== tabId)
+  let tabs = keep
+    ? s.tabs.map((t) => (t.tabId === tabId ? { ...t, closing: true } : t))
+    : s.tabs.filter((t) => t.tabId !== tabId)
+  let activeTabId = s.activeTabId
+  if (activeTabId === tabId) activeTabId = (rest[index] ?? rest[index - 1])?.tabId ?? null
+  if (rest.length === 0) {
+    const empty = makeTab(null)
+    tabs = [...tabs, empty]
+    activeTabId = empty.tabId
+  }
+  return { tabs, activeTabId }
+}
+
+const unmount = (s: Tabs, tabId: string): Tabs => ({
+  ...s,
+  tabs: s.tabs.filter((t) => t.tabId !== tabId)
+})
+
+/** What is remembered: saved chats only, in tab order. */
+function remembered(s: Tabs): ChatTabs {
+  const shown = open(s)
+  const active = shown.find((t) => t.tabId === s.activeTabId)
+  return {
+    open: shown.flatMap((t) => (t.chatId ? [t.chatId] : [])),
+    active: active?.chatId ?? null
+  }
+}
+
+const sameTabs = (a: ChatTabs, b: ChatTabs): boolean =>
+  a.active === b.active &&
+  a.open.length === b.open.length &&
+  a.open.every((id, i) => id === b.open[i])
+
+/** The remembered tabs that still have a chat; otherwise the newest chat, or one empty tab. */
+function opening(list: ChatSummary[], saved: ChatTabs): Tabs {
+  const byId = new Map(list.map((s) => [s.id, s]))
+  const ids = [...new Set(saved.open)].filter((id) => byId.has(id))
+  if (ids.length === 0) {
+    const tab = list[0] ? makeTab(list[0].id, list[0].title) : makeTab(null)
+    return { tabs: [tab], activeTabId: tab.tabId }
+  }
+  const tabs = ids.map((id) => makeTab(id, byId.get(id)!.title))
+  const active = tabs.find((t) => t.chatId === saved.active) ?? tabs[0]
+  return { tabs, activeTabId: active.tabId }
+}
+
+/** The chat panel: tab bar, controls, history and one ChatTab per open chat. */
 export function ChatPanel({
   root,
   aiVersion,
+  reviewState,
   onOpenSettings,
-  reviewState = EMPTY_REVIEWS,
-  onOpenReview = noReview
+  onOpenReview
 }: Props): React.JSX.Element {
   const [status, setStatus] = useState<AiStatus | null>(null)
   const [models, setModels] = useState<ModelList | null>(null)
   const [summaries, setSummaries] = useState<ChatSummary[]>([])
-  const [shown, setShown] = useState<Shown | null>(null)
-  /** The saved thread the Chat picker shows; '' for a new chat. */
-  const [threadValue, setThreadValue] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [state, setState] = useState<Tabs | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  /** The tab whose close is waiting on the writer's answer. */
+  const [prompt, setPrompt] = useState<{ tabId: string; busy: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const tab = useRef<ChatTabHandle>(null)
+  const handles = useRef(new Map<string, ChatTabHandle>())
+  const stateRef = useRef(state)
+  const reviewRef = useRef(reviewState)
+  /** The tabs last read from or written to the app settings. */
+  const stored = useRef<ChatTabs | null>(null)
   const alive = useRef(true)
+
+  useEffect(() => {
+    stateRef.current = state
+    reviewRef.current = reviewState
+  })
 
   const addError = (text: string): void => {
     if (alive.current) setError((prev) => (prev && prev !== text ? `${prev} ${text}` : text))
   }
 
-  const show = (chatId: string | null, startSession = false): void => {
-    setShown((s) => ({ key: (s?.key ?? 0) + 1, chatId, startSession }))
-    setBusy(false)
-    setThreadValue(chatId ?? '')
+  const change = (fn: (s: Tabs) => Tabs): void => {
+    setState((s) => (s ? fn(s) : s))
   }
 
   useEffect(() => {
@@ -66,25 +154,41 @@ export function ChatPanel({
     }
   }, [])
 
-  // Thread list; the newest thread opens. Mount only: the panel is keyed by project root.
+  // Chats and remembered tabs, once: the panel is keyed by project root.
   useEffect(() => {
     let cancelled = false
+    const none: ChatTabs = { open: [], active: null }
+    const saved = window.canonball.getChatTabs(root).catch(() => none)
     window.canonball
       .listChats()
-      .then((list) => {
+      .then(async (list) => {
+        const tabs = await saved
         if (cancelled) return
+        stored.current = tabs
         setSummaries(list)
-        show(list[0]?.id ?? null)
+        setState(opening(list, tabs))
       })
       .catch((e) => {
         if (cancelled) return
         addError(message(e))
-        show(null)
+        stored.current = none
+        setState(opening([], none))
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [root])
+
+  // Remember the open tabs whenever the saved chats or the active one change.
+  const toRemember = state ? remembered(state) : null
+  const rememberKey = toRemember ? JSON.stringify(toRemember) : null
+  useEffect(() => {
+    if (!toRemember || !stored.current || sameTabs(toRemember, stored.current)) return
+    stored.current = toRemember
+    window.canonball.setChatTabs(root, toRemember).catch((e) => addError(message(e)))
+    // rememberKey stands for toRemember's contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rememberKey])
 
   // Connections and models, again whenever a connection changes.
   useEffect(() => {
@@ -125,62 +229,189 @@ export function ChatPanel({
       .catch((e) => addError(message(e)))
   }
 
-  const chooseThread = (id: string): void => {
-    if (busy) return
-    setError(null)
-    show(id === '' ? null : id)
+  const addTab = (tab: Tab): void => {
+    change((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.tabId }))
   }
 
-  /** Reopens the current thread with the session form; its saves finish first so the reload is current. */
-  const startSession = (): void => {
-    if (busy) return
-    const current = threadValue === '' ? null : threadValue
-    void (tab.current?.settle() ?? Promise.resolve()).then(() => {
-      if (alive.current) show(current, true)
-    })
+  const select = (tabId: string): void => {
+    change((s) => ({ ...s, activeTabId: tabId }))
   }
 
-  const onSaved = (summary: ChatSummary): void => {
+  /** Takes the tab off the bar, then unmounts it once its reply has stopped and its saves are done. */
+  const removeTab = async (tabId: string): Promise<void> => {
+    const handle = handles.current.get(tabId)
+    change((s) => takeOff(s, tabId, handle !== undefined))
+    if (!handle) return
+    try {
+      await handle.settle()
+    } finally {
+      if (alive.current) change((s) => unmount(s, tabId))
+    }
+  }
+
+  const closeTab = (tabId: string): void => {
+    if (handles.current.get(tabId)?.hasWaiting()) {
+      setPrompt({ tabId, busy: false })
+      return
+    }
+    void removeTab(tabId)
+  }
+
+  const keepWaiting = (): void => {
+    if (!prompt) return
+    setPrompt(null)
+    void removeTab(prompt.tabId)
+  }
+
+  const rejectAndClose = (): void => {
+    if (!prompt || prompt.busy) return
+    const { tabId } = prompt
+    const chatId = handles.current.get(tabId)?.chatId() ?? null
+    setPrompt({ tabId, busy: true })
+    void (async () => {
+      try {
+        if (chatId) await window.canonball.rejectChatChanges(root, chatId)
+      } catch (e) {
+        addError(message(e))
+        if (alive.current) setPrompt(null)
+        return
+      }
+      if (alive.current) setPrompt(null)
+      await removeTab(tabId)
+    })()
+  }
+
+  /** The open tab showing this chat, if any. */
+  const tabFor = (chatId: string): Tab | undefined =>
+    stateRef.current
+      ? open(stateRef.current).find(
+          (t) => t.chatId === chatId || handles.current.get(t.tabId)?.chatId() === chatId
+        )
+      : undefined
+
+  const openFromHistory = (chatId: string): void => {
+    setHistoryOpen(false)
+    const tab = tabFor(chatId)
+    if (tab) {
+      select(tab.tabId)
+      return
+    }
+    const title = summaries.find((s) => s.id === chatId)?.title ?? NEW_TITLE
+    addTab(makeTab(chatId, title))
+  }
+
+  /**
+   * The open tab's saves finish before its file goes, so a late save can't bring the chat
+   * back; its waiting changes are rejected first.
+   */
+  const deleteFromHistory = async (chatId: string): Promise<void> => {
+    const tab = tabFor(chatId)
+    if (tab) {
+      if (prompt?.tabId === tab.tabId) setPrompt(null)
+      await removeTab(tab.tabId)
+    }
+    if (hasWaitingFor(reviewRef.current, chatId)) {
+      await window.canonball.rejectChatChanges(root, chatId)
+    }
+    await window.canonball.deleteChat(root, chatId)
+    if (alive.current) setSummaries((list) => list.filter((s) => s.id !== chatId))
+  }
+
+  const savedIn = (tabId: string, summary: ChatSummary): void => {
+    change((s) => ({
+      ...s,
+      tabs: s.tabs.map((t) =>
+        t.tabId === tabId ? { ...t, chatId: summary.id, title: summary.title } : t
+      )
+    }))
     setSummaries((list) => [summary, ...list.filter((s) => s.id !== summary.id)])
-    setThreadValue(summary.id)
   }
+
+  const busyIn = (tabId: string, busy: boolean): void => {
+    change((s) => ({
+      ...s,
+      tabs: s.tabs.map((t) => (t.tabId === tabId && t.busy !== busy ? { ...t, busy } : t))
+    }))
+  }
+
+  const tabs = state?.tabs ?? []
+  const activeTabId = state?.activeTabId ?? null
+  const promptTab = prompt ? tabs.find((t) => t.tabId === prompt.tabId && !t.closing) : undefined
 
   return (
     <div className="cb-chat">
+      {state && (
+        <TabBar
+          tabs={open(state)}
+          activeTabId={activeTabId}
+          panelId={panelId}
+          onSelect={select}
+          onClose={closeTab}
+          onNew={() => addTab(makeTab(null))}
+        />
+      )}
       <ChatHeader
         status={status}
         models={models}
-        summaries={summaries}
-        threadValue={threadValue}
-        busy={busy}
-        canStartSession={!busy && chosen !== null}
+        canStartSession={chosen !== null && state !== null}
+        historyOpen={historyOpen}
         onChooseModel={chooseModel}
-        onChooseThread={chooseThread}
-        onStartSession={startSession}
+        onStartSession={() => addTab(makeTab(null, NEW_TITLE, true))}
+        onToggleHistory={() => setHistoryOpen((o) => !o)}
         onOpenSettings={onOpenSettings}
       />
+      {historyOpen && (
+        <History
+          summaries={summaries}
+          reviewState={reviewState}
+          onOpen={openFromHistory}
+          onDelete={deleteFromHistory}
+        />
+      )}
+      {prompt && promptTab && (
+        <ClosePrompt
+          busy={prompt.busy}
+          onKeepWaiting={keepWaiting}
+          onReject={rejectAndClose}
+          onCancel={() => setPrompt(null)}
+        />
+      )}
       {error && (
         <p role="alert" className="cb-chat-error">
           {error}
         </p>
       )}
-      {shown && (
-        <ChatTab
-          key={shown.key}
-          ref={tab}
-          root={root}
-          chatId={shown.chatId}
-          active
-          chosen={chosen}
-          connected={connected}
-          startSession={shown.startSession}
-          reviewState={reviewState}
-          onSaved={onSaved}
-          onBusyChange={setBusy}
-          onOpenSettings={onOpenSettings}
-          onOpenReview={onOpenReview}
-        />
-      )}
+      {tabs.map((t) => {
+        const active = t.tabId === activeTabId && !t.closing
+        return (
+          <div
+            key={t.tabId}
+            id={panelId(t.tabId)}
+            role="tabpanel"
+            aria-labelledby={tabElementId(t.tabId)}
+            className="cb-chat-tabpanel"
+            hidden={!active}
+          >
+            <ChatTab
+              ref={(h) => {
+                if (h) handles.current.set(t.tabId, h)
+                else handles.current.delete(t.tabId)
+              }}
+              root={root}
+              chatId={t.chatId}
+              active={active}
+              chosen={chosen}
+              connected={connected}
+              startSession={t.startSession}
+              reviewState={reviewState}
+              onSaved={(summary) => savedIn(t.tabId, summary)}
+              onBusyChange={(busy) => busyIn(t.tabId, busy)}
+              onOpenSettings={onOpenSettings}
+              onOpenReview={onOpenReview}
+            />
+          </div>
+        )
+      })}
     </div>
   )
 }

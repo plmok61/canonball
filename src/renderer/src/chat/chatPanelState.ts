@@ -7,6 +7,7 @@ import {
   type ModelChoice
 } from '../../../shared/ai'
 import type { ChangeStatus, FileChange } from '../../../shared/changes'
+import type { ReviewState } from '../../../shared/reviews'
 
 /** A brand-new thread lives only in memory until its first message is saved. */
 export interface View {
@@ -70,3 +71,10 @@ export function applyChatStatus(
   })
   return touched ? next : messages
 }
+
+/** True when any review still waits on this chat. */
+export const hasWaitingFor = (reviewState: ReviewState, chatId: string): boolean =>
+  reviewState.reviews.some((r) => (r.waitingByChat[chatId] ?? 0) > 0)
+
+/** The DOM id of a chat tab in the tab bar. */
+export const tabElementId = (tabId: string): string => `cb-chat-tab-${tabId}`
