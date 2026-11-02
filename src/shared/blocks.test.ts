@@ -55,9 +55,9 @@ describe('rebaseSpots', () => {
     expect(rebaseSpots(base, spots, changed)).toBeNull()
   })
   it('returns null when the needle appears twice (the writer duplicated the section)', () => {
-    const b = splitBlocks('a\n\nb\n\nc\n')
-    const s = findSpots(b, splitBlocks('a\n\nB\n\nc\n'))
-    expect(rebaseSpots(b, s, splitBlocks('a\n\nb\n\nc\n\na\n\nb\n\nc\n'))).toBeNull()
+    const b = splitBlocks('a\n\nb\n\nc\n\nd\n')
+    const s = findSpots(b, splitBlocks('a\n\nB\n\nc\n\nd\n'))
+    expect(rebaseSpots(b, s, splitBlocks('a\n\nb\n\nc\n\na\n\nb\n\nc\n\nd\n'))).toBeNull()
   })
   it('lands a spot on its own copy of a repeated block, chosen by neighbours', () => {
     const b = splitBlocks('x\n\nYes.\n\nmid\n\nYes.\n\ny\n')
@@ -66,8 +66,8 @@ describe('rebaseSpots', () => {
     expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('Intro.\n\nx\n\nYes!\n\nmid\n\nYes.\n\ny\n')
   })
   it('still rebases a spot on the last block after the writer appended a paragraph', () => {
-    const b = splitBlocks('a\n\nb\n')
-    const s = findSpots(b, splitBlocks('a\n\nB\n'))
+    const b = splitBlocks('a\n\nb\n\n')
+    const s = findSpots(b, splitBlocks('a\n\nB\n\n'))
     const moved = splitBlocks('a\n\nb\n\nmore\n')
     expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('a\n\nB\n\nmore\n')
   })
