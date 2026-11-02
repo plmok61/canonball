@@ -529,7 +529,7 @@ describe('new files', () => {
 })
 
 describe('the queue', () => {
-  it('runs accepts one at a time so both land', async () => {
+  it('fails a second accept on the version the first moved on from, and keeps going', async () => {
     await twoSpots()
     const v = await view()
     const first = store.accept(ROOT, P, v.version, 's0')
@@ -541,5 +541,73 @@ describe('the queue', () => {
     const after = await view()
     await store.accept(ROOT, P, after.version, 's0')
     expect(disk.get(P)).toBe('A\n\nb\n\nC\n')
+  })
+
+  it('clear also drops a review an op in flight was still making', async () => {
+    disk.set(P, 'a\n')
+    const pending = store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    store.clear()
+    await pending
+    await store.get(ROOT, 'notes/none.md')
+    expect(store.state(ROOT)).toEqual({ reviews: [], undoable: [] })
+  })
+})
+
+describe('a chat none of whose spots landed', () => {
+  it('is rejected when another chat reverts its only spot', async () => {
+    disk.set(P, 'a\n\nb\n\nc\n')
+    await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    const c = await store.proposeEdit(ROOT, access, C2, P, [
+      { old_text: 'A', new_text: 'a' },
+      { old_text: 'c', new_text: 'C' }
+    ])
+    expect(c.status).toBe('pending')
+    expect(statuses).toEqual([{ chatId: C1, relPath: P, status: 'rejected' }])
+    expect((await view()).spots.map((s) => s.owners)).toEqual([[C2]])
+  })
+
+  it('returns the status settle sent when the calling chat is left with no spot', async () => {
+    disk.set(P, 'a\n\nb\n')
+    await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    const c = await store.proposeEdit(ROOT, access, C2, P, [{ old_text: 'A', new_text: 'a' }])
+    expect(c).toEqual({ relPath: P, kind: 'edit', status: 'rejected' })
+    expect(statuses).toEqual([
+      { chatId: C1, relPath: P, status: 'rejected' },
+      { chatId: C2, relPath: P, status: 'rejected' }
+    ])
+    expect(await store.get(ROOT, P)).toBeNull()
+    expect(writes).toEqual([])
+  })
+
+  it('is rejected when an undo lowered its accepts to 0 and its last spot then vanished', async () => {
+    await twoSpots()
+    await store.accept(ROOT, P, (await view()).version, 's0')
+    await store.undo(ROOT, P)
+    await store.proposeEdit(ROOT, access, C2, P, [{ old_text: 'C', new_text: 'c' }])
+    expect(statuses).toEqual([
+      { chatId: C1, relPath: P, status: 'rejected' },
+      { chatId: C2, relPath: P, status: 'rejected' }
+    ])
+  })
+})
+
+describe('undo and a newer review', () => {
+  it('sends undone to a chat whose earlier review ended, even if it has a newer review waiting', async () => {
+    disk.set(P, 'a\n\nb\n\nc\n')
+    await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    await store.accept(ROOT, P, (await view()).version, 'all')
+    await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'c', new_text: 'C' }])
+    await store.undo(ROOT, P)
+    expect(disk.get(P)).toBe('a\n\nb\n\nc\n')
+    expect(statuses).toEqual([
+      { chatId: C1, relPath: P, status: 'accepted' },
+      { chatId: C1, relPath: P, status: 'undone' }
+    ])
+    // The newer review moved onto the restored text, its tally untouched.
+    const v = await view()
+    expect(v.base).toBe('a\n\nb\n\nc\n')
+    expect(v.spots[0]).toMatchObject({ removed: ['c\n'], added: ['C\n'], owners: [C1] })
+    await store.accept(ROOT, P, v.version, 'all')
+    expect(statuses.at(-1)).toEqual({ chatId: C1, relPath: P, status: 'accepted' })
   })
 })

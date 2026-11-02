@@ -89,6 +89,8 @@ interface LastAccept {
   after: string
   /** Chat id → number of its spots that Accept wrote. */
   owners: Map<string, number>
+  /** The review the Accept came from; a later review at the same path is not it. */
+  review: Review
 }
 
 const keyOf = (root: string, relPath: string): string => `${root}\0${relPath}`
@@ -152,17 +154,23 @@ export function createReviewStore(deps: {
     for (const s of spots) for (const w of s.owners) tallyFor(r, w)[field]++
   }
 
-  /** Sends one final status to every chat with nothing left waiting; drops an empty review. */
-  function settle(r: Review): void {
+  /**
+   * Sends one final status to every chat with nothing left waiting; drops an
+   * empty review. A chat none of whose spots landed (0 accepts) is 'rejected'.
+   */
+  function settle(r: Review): Map<string, ChangeStatus> {
+    const sent = new Map<string, ChangeStatus>()
     for (const [chatId, t] of [...r.tally]) {
       if (r.spots.some((s) => s.owners.includes(chatId))) continue
       const status: ChangeStatus =
-        t.rejected === 0 ? 'accepted' : t.accepted === 0 ? 'rejected' : 'partly-accepted'
+        t.accepted === 0 ? 'rejected' : t.rejected === 0 ? 'accepted' : 'partly-accepted'
       r.tally.delete(chatId)
+      sent.set(chatId, status)
       events.chatStatus(r.root, chatId, r.relPath, status)
     }
     if (r.spots.length === 0) reviews.delete(keyOf(r.root, r.relPath))
     dirty = true
+    return sent
   }
 
   function fail(r: Review, error: string): void {
@@ -269,7 +277,14 @@ export function createReviewStore(deps: {
     if (r.kind === 'edit') {
       const owners = new Map<string, number>()
       for (const s of chosen) for (const w of s.owners) owners.set(w, (owners.get(w) ?? 0) + 1)
-      lastAccepts.set(key, { root, relPath: r.relPath, before: r.base, after: text, owners })
+      lastAccepts.set(key, {
+        root,
+        relPath: r.relPath,
+        before: r.base,
+        after: text,
+        owners,
+        review: r
+      })
     }
     count(r, chosen, 'accepted')
     if (all) {
@@ -324,14 +339,16 @@ export function createReviewStore(deps: {
     if (now !== last.after) throw new Error(UNDO_UNAVAILABLE)
     await access.write(last.relPath, last.before)
     events.fileWritten(root, last.relPath)
-    const r = reviews.get(key)
+    // Only the review that Accept came from can still hold this chat's waiting spots.
+    const live = reviews.get(key)
+    const r = live === last.review ? live : undefined
     for (const [chatId, n] of last.owners) {
       const t = r?.tally.get(chatId)
       if (r && t && r.spots.some((s) => s.owners.includes(chatId)))
         t.accepted = Math.max(0, t.accepted - n)
       else events.chatStatus(root, chatId, last.relPath, 'undone')
     }
-    if (r) await sync(r)
+    if (live) await sync(live)
   }
 
   let queue: Promise<unknown> = Promise.resolve()
@@ -353,6 +370,11 @@ export function createReviewStore(deps: {
   }
 
   return {
+    /**
+     * read() of a file under review returns the proposed text with the file's
+     * current mtime (0 for a new file). It reads in-memory state as it stands,
+     * without syncing; proposeEdit syncs with disk before building on it.
+     */
     overlay(root, access) {
       const proposedFor = (relPath: string): Review | undefined => {
         try {
@@ -377,6 +399,7 @@ export function createReviewStore(deps: {
       }
     },
 
+    /** Syncs an existing review with disk first, then builds on its proposed text. */
     proposeEdit(root, access, chatId, relPath, edits) {
       return run(async () => {
         let r = reviews.get(keyOf(root, access.canonicalize(relPath)))
@@ -405,9 +428,8 @@ export function createReviewStore(deps: {
         r.proposed = next
         respot(r, r.spots, chatId)
         bump(r)
-        settle(r)
-        const waiting = r.spots.some((s) => s.owners.includes(chatId))
-        return { relPath: path, kind: r.kind, status: waiting ? 'pending' : 'accepted' }
+        const sent = settle(r)
+        return { relPath: path, kind: r.kind, status: sent.get(chatId) ?? 'pending' }
       })
     },
 
@@ -514,11 +536,21 @@ export function createReviewStore(deps: {
       return { reviews: out, undoable: undoable.sort(byPath) }
     },
 
+    /**
+     * Drops everything now, and again on the queue once ops already queued
+     * have run, so an op in flight can't leave a review behind.
+     */
     clear() {
-      const had = reviews.size + lastAccepts.size > 0
-      reviews.clear()
-      lastAccepts.clear()
-      if (had) events.changed()
+      const drop = (): boolean => {
+        if (reviews.size + lastAccepts.size === 0) return false
+        reviews.clear()
+        lastAccepts.clear()
+        return true
+      }
+      if (drop()) events.changed()
+      void run(async () => {
+        if (drop()) dirty = true
+      })
     }
   }
 }
