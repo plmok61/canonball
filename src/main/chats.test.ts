@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { listChats, loadChat, saveChat } from './chats'
+import { deleteChat, listChats, loadChat, saveChat, updateChangeStatus } from './chats'
 import type { ChatThread } from '../shared/ai'
+import type { ChangeStatus } from '../shared/changes'
 
 let root: string
 
@@ -95,5 +96,82 @@ describe('chat storage', () => {
     const bad = { ...thread(ID_A, 'x'), messages: [{ role: 'system', content: 'x', at: 'y' }] }
     await expect(saveChat(root, bad as unknown as ChatThread)).rejects.toThrow('Invalid chat')
     expect(fs.existsSync(path.join(root, '.canonball'))).toBe(false)
+  })
+})
+
+function withChange(status: ChangeStatus, error?: string): ChatThread {
+  const t = thread(ID_A, '2026-01-02T00:00:00.000Z')
+  t.messages[1].changes = [
+    { relPath: 'notes/a.md', kind: 'edit', status, ...(error ? { error } : {}) },
+    { relPath: 'notes/b.md', kind: 'edit', status: 'pending' }
+  ]
+  return t
+}
+
+describe('chat status merging', () => {
+  it('keeps a decided status the renderer saved over with pending', async () => {
+    await saveChat(root, withChange('pending'))
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'accepted')
+    await saveChat(root, withChange('pending'))
+    const m = (await loadChat(root, ID_A)).messages[1]
+    expect(m.changes![0].status).toBe('accepted')
+    expect(m.changes![1].status).toBe('pending')
+  })
+
+  it('keeps the decided error too', async () => {
+    await saveChat(root, withChange('pending'))
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'failed', 'Boom')
+    await saveChat(root, withChange('pending'))
+    const c = (await loadChat(root, ID_A)).messages[1].changes![0]
+    expect(c.status).toBe('failed')
+    expect(c.error).toBe('Boom')
+  })
+
+  it('undone replaces accepted but not rejected', async () => {
+    await saveChat(root, withChange('pending'))
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'accepted')
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'undone')
+    await updateChangeStatus(root, ID_A, 'notes/b.md', 'rejected')
+    await updateChangeStatus(root, ID_A, 'notes/b.md', 'undone')
+    const ch = (await loadChat(root, ID_A)).messages[1].changes!
+    expect(ch[0].status).toBe('undone')
+    expect(ch[1].status).toBe('rejected')
+  })
+
+  it('accepting does not overwrite an already decided entry', async () => {
+    await saveChat(root, withChange('pending'))
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'rejected')
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'accepted')
+    expect((await loadChat(root, ID_A)).messages[1].changes![0].status).toBe('rejected')
+  })
+
+  it('status updates and saves run in order for one chat', async () => {
+    await saveChat(root, withChange('pending'))
+    const next = withChange('pending')
+    next.messages.push({ role: 'user', content: 'More', at: '2026-01-01T00:00:02.000Z' })
+    const p1 = updateChangeStatus(root, ID_A, 'notes/a.md', 'accepted')
+    const p2 = saveChat(root, next)
+    await Promise.all([p1, p2])
+    const t = await loadChat(root, ID_A)
+    expect(t.messages).toHaveLength(3)
+    expect(t.messages[1].changes![0].status).toBe('accepted')
+  })
+
+  it('leaves a missing or unreadable chat alone', async () => {
+    await updateChangeStatus(root, ID_A, 'notes/a.md', 'accepted')
+    expect(fs.existsSync(path.join(root, '.canonball'))).toBe(false)
+    fs.mkdirSync(chatsDir(), { recursive: true })
+    const bad = path.join(chatsDir(), `${ID_BAD}.json`)
+    fs.writeFileSync(bad, '{oops')
+    await updateChangeStatus(root, ID_BAD, 'notes/a.md', 'accepted')
+    expect(fs.readFileSync(bad, 'utf8')).toBe('{oops')
+  })
+
+  it('deleteChat removes the file and refuses a bad id', async () => {
+    await saveChat(root, thread(ID_A, '2026-01-02T00:00:00.000Z'))
+    await deleteChat(root, ID_A)
+    await expect(loadChat(root, ID_A)).rejects.toThrow('Chat not found')
+    await deleteChat(root, ID_A)
+    await expect(deleteChat(root, '../x')).rejects.toThrow('Invalid chat id')
   })
 })

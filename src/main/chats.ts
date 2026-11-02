@@ -1,5 +1,6 @@
 import { promises as fsp } from 'fs'
 import { CHAT_ID_RE, parseChatThread, type ChatSummary, type ChatThread } from '../shared/ai'
+import type { ChangeStatus, FileChange } from '../shared/changes'
 import { resolveInside, writeDoc } from './projectFs'
 
 export const CHATS_REL = '.canonball/chats'
@@ -59,17 +60,40 @@ export function loadChat(root: string, id: string): Promise<ChatThread> {
   return readThread(root, id)
 }
 
-export async function saveChat(root: string, thread: ChatThread): Promise<void> {
-  const parsed = parseChatThread(thread)
-  if (!parsed) throw new Error('Invalid chat')
-  const rel = chatRel(parsed.id)
+const queues = new Map<string, Promise<unknown>>()
+
+/** One promise chain per root + chat id, so saves, status updates and deletes never interleave. */
+function enqueue<T>(root: string, id: string, job: () => Promise<T>): Promise<T> {
+  const key = `${root}\0${id}`
+  const run = (queues.get(key) ?? Promise.resolve()).then(job, job)
+  const tail = run.catch(() => undefined)
+  queues.set(key, tail)
+  void tail.then(() => {
+    if (queues.get(key) === tail) queues.delete(key)
+  })
+  return run
+}
+
+/** Main's decided statuses win over stale `pending` entries the renderer saved. */
+function mergeDecided(incoming: ChatThread, onDisk: ChatThread): ChatThread {
+  const messages = incoming.messages.map((m, i) => {
+    const old = onDisk.messages[i]
+    if (!m.changes || !old || old.at !== m.at || !old.changes) return m
+    const changes = m.changes.map((c) => {
+      const f = old.changes!.find((x) => x.relPath === c.relPath)
+      if (!f || f.status === 'pending') return c
+      const merged: FileChange = { ...c, status: f.status }
+      if (f.error !== undefined) merged.error = f.error
+      else delete merged.error
+      return merged
+    })
+    return { ...m, changes }
+  })
+  return { ...incoming, messages }
+}
+
+async function writeThread(root: string, thread: ChatThread): Promise<void> {
   const dir = resolveInside(root, CHATS_REL)
-  try {
-    await readThread(root, parsed.id)
-  } catch (err) {
-    // A missing file is a new thread; anything else must not be overwritten.
-    if ((err as Error).message !== 'Chat not found') throw err
-  }
   await fsp.mkdir(dir, { recursive: true })
   try {
     // 'wx': keep any existing .gitignore as the writer left it.
@@ -80,5 +104,77 @@ export async function saveChat(root: string, thread: ChatThread): Promise<void> 
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
   }
-  await writeDoc(root, rel, JSON.stringify(parsed, null, 2) + '\n')
+  await writeDoc(root, chatRel(thread.id), JSON.stringify(thread, null, 2) + '\n')
+}
+
+export function saveChat(root: string, thread: ChatThread): Promise<void> {
+  const parsed = parseChatThread(thread)
+  if (!parsed) return Promise.reject(new Error('Invalid chat'))
+  try {
+    chatRel(parsed.id)
+  } catch (err) {
+    return Promise.reject(err)
+  }
+  return enqueue(root, parsed.id, async () => {
+    let toWrite = parsed
+    try {
+      toWrite = mergeDecided(parsed, await readThread(root, parsed.id))
+    } catch (err) {
+      // A missing file is a new thread; anything else must not be overwritten.
+      if ((err as Error).message !== 'Chat not found') throw err
+    }
+    await writeThread(root, toWrite)
+  })
+}
+
+export function updateChangeStatus(
+  root: string,
+  chatId: string,
+  relPath: string,
+  status: ChangeStatus,
+  error?: string
+): Promise<void> {
+  try {
+    chatRel(chatId)
+  } catch (err) {
+    return Promise.reject(err)
+  }
+  return enqueue(root, chatId, async () => {
+    let thread: ChatThread
+    try {
+      thread = await readThread(root, chatId)
+    } catch {
+      return // missing or unreadable: leave it alone
+    }
+    const from: ChangeStatus[] = status === 'undone' ? ['accepted', 'partly-accepted'] : ['pending']
+    let touched = false
+    for (const m of thread.messages) {
+      if (!m.changes) continue
+      m.changes = m.changes.map((c) => {
+        if (c.relPath !== relPath || !from.includes(c.status)) return c
+        touched = true
+        const next: FileChange = { ...c, status }
+        if (error !== undefined) next.error = error
+        else delete next.error
+        return next
+      })
+    }
+    if (touched) await writeThread(root, thread)
+  })
+}
+
+export function deleteChat(root: string, id: string): Promise<void> {
+  let full: string
+  try {
+    full = resolveInside(root, chatRel(id))
+  } catch (err) {
+    return Promise.reject(err)
+  }
+  return enqueue(root, id, async () => {
+    try {
+      await fsp.unlink(full)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+  })
 }
