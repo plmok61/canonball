@@ -23,6 +23,8 @@ interface Options {
   sendMessage: SendMessage
   /** Shows and saves a changed thread. */
   update(thread: ChatThread): void
+  /** Open the start form from the first render. */
+  startOpen?: boolean
 }
 
 export interface Session {
@@ -40,8 +42,8 @@ export function brainstormRequest(thread: ChatThread | null): SessionRequest | u
   return s && s.endedAt === undefined ? { goal: s.goal, phase: 'brainstorm' } : undefined
 }
 
-export function useSession({ viewRef, sendMessage, update }: Options): Session {
-  const [starting, setStarting] = useState(false)
+export function useSession({ viewRef, sendMessage, update, startOpen = false }: Options): Session {
+  const [starting, setStarting] = useState(startOpen)
   const latest = useRef({ sendMessage, update })
   useEffect(() => {
     latest.current = { sendMessage, update }

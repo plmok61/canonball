@@ -2,9 +2,11 @@ import {
   CLOUD_PROVIDERS,
   isProviderId,
   type AiStatus,
+  type ChatMessage,
   type ChatThread,
   type ModelChoice
 } from '../../../shared/ai'
+import type { ChangeStatus, FileChange } from '../../../shared/changes'
 
 /** A brand-new thread lives only in memory until its first message is saved. */
 export interface View {
@@ -38,4 +40,33 @@ export function parseChoice(value: string): ModelChoice | null {
 
 export function hasConnection(s: AiStatus): boolean {
   return s.localUrl !== null || CLOUD_PROVIDERS.some((p) => s.keys[p])
+}
+
+/**
+ * Main decided a change for this chat (and already wrote it to the thread file).
+ * Mirrors main's rule: `undone` moves accepted entries, every other status moves pending ones.
+ * Returns the same messages array when nothing matched.
+ */
+export function applyChatStatus(
+  messages: ChatMessage[],
+  relPath: string,
+  status: ChangeStatus,
+  error?: string
+): ChatMessage[] {
+  const from: ChangeStatus[] = status === 'undone' ? ['accepted', 'partly-accepted'] : ['pending']
+  let touched = false
+  const next = messages.map((m) => {
+    if (!m.changes?.some((c) => c.relPath === relPath && from.includes(c.status))) return m
+    touched = true
+    return {
+      ...m,
+      changes: m.changes.map((c) => {
+        if (c.relPath !== relPath || !from.includes(c.status)) return c
+        const out: FileChange = { relPath: c.relPath, kind: c.kind, status }
+        if (error !== undefined) out.error = error
+        return out
+      })
+    }
+  })
+  return touched ? next : messages
 }

@@ -8,7 +8,7 @@ interface Props {
   connected: boolean
   onOpenSettings(): void
   /** Rendered after an assistant message's content. */
-  renderProposals?(messageIndex: number): React.ReactNode
+  renderChanges?(messageIndex: number): React.ReactNode
 }
 
 const NO_CONNECTION = 'Add an AI connection in Settings to start chatting.'
@@ -18,7 +18,7 @@ export function ChatLog({
   busy,
   connected,
   onOpenSettings,
-  renderProposals
+  renderChanges
 }: Props): React.JSX.Element {
   const logRef = useRef<HTMLDivElement>(null)
 
@@ -49,7 +49,7 @@ export function ChatLog({
             ) : (
               renderChatMarkdown(m.content)
             )}
-            {renderProposals?.(i)}
+            {renderChanges?.(i)}
           </div>
         )
       )}
