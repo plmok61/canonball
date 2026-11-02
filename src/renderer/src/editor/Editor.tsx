@@ -5,6 +5,7 @@ import type { ReviewSummary } from '../../../shared/reviews'
 import { cleanIpcMessage } from '../../../shared/ipcError'
 import { Grammar } from '../grammar/grammarExtension'
 import { GrammarPopover } from '../grammar/GrammarPopover'
+import { ReviewEndedNotice } from '../review/ReviewEndedNotice'
 import { ReviewPane } from '../review/ReviewPane'
 import { Autosave } from './autosave'
 import { createExtensions } from './extensions'
@@ -36,6 +37,10 @@ interface EditorProps {
   review?: ReviewSummary | null
   /** The last Accept on this file can be undone. */
   undoable?: boolean
+  /** Why this file's last review ended without being decided; shown above the text. */
+  reviewEnded?: string | null
+  /** The writer dismissed that notice, or typed. */
+  onReviewEndedDismiss?(): void
 }
 
 export function Editor({
@@ -44,7 +49,9 @@ export function Editor({
   isProtected,
   reloadToken,
   review = null,
-  undoable = false
+  undoable = false,
+  reviewEnded = null,
+  onReviewEndedDismiss
 }: EditorProps): React.JSX.Element {
   // A fresh instance per file keeps load, autosave and flush scoped to one path.
   return (
@@ -56,6 +63,8 @@ export function Editor({
       reloadToken={reloadToken}
       review={review}
       undoable={undoable}
+      reviewEnded={reviewEnded}
+      onReviewEndedDismiss={onReviewEndedDismiss}
     />
   )
 }
@@ -66,7 +75,9 @@ function FileEditor({
   isProtected,
   reloadToken,
   review = null,
-  undoable = false
+  undoable = false,
+  reviewEnded = null,
+  onReviewEndedDismiss
 }: EditorProps): React.JSX.Element {
   const extensions = useMemo(
     () => [
@@ -104,6 +115,12 @@ function FileEditor({
     }
   }
 
+  // Read by onUpdate, which the editor keeps from its first render. Typing dismisses the notice.
+  const dismissEnded = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    dismissEnded.current = reviewEnded !== null ? onReviewEndedDismiss : undefined
+  })
+
   const makeAutosave = (initial: string): Autosave =>
     new Autosave({
       delayMs: DEBOUNCE_MS,
@@ -126,6 +143,7 @@ function FileEditor({
     onUpdate: ({ editor: e }) => {
       if (reviewing.current) return
       setUndoTyped(true)
+      dismissEnded.current?.()
       autosave.current?.change(serializeEditor(e, doc.current))
     }
   })
@@ -275,6 +293,9 @@ function FileEditor({
             </span>
           )}
         </div>
+      )}
+      {reviewEnded !== null && !inReview && (
+        <ReviewEndedNotice error={reviewEnded} onDismiss={() => onReviewEndedDismiss?.()} />
       )}
       {loadError ? (
         <p role="alert" className="cb-load-error">

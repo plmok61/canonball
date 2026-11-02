@@ -1580,3 +1580,98 @@ it('actions on files with no review do not warn', async () => {
   expect(api.confirmDialog).toHaveBeenCalledTimes(1)
   expect(api.rejectFileChanges).not.toHaveBeenCalled()
 })
+
+it('a review that ends as failed shows its reason in the file until dismissed', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const api = actionProject()
+  api.readDoc.mockResolvedValue({ content: 'old\n', mtimeMs: 1 })
+  reviewing(api, ['notes/a.md'])
+  api.getReview.mockResolvedValue(VIEW_A)
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  fireEvent.click(screen.getByRole('button', { name: 'a' }))
+  expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
+  const failed = (relPath: string): void =>
+    emitReview({
+      kind: 'chatStatus',
+      chatId: CHAT_ID,
+      relPath,
+      reviewId: 'review-1',
+      status: 'failed',
+      error: 'This file changed after the AI suggested the edit.'
+    })
+  // A failure for another file says nothing here.
+  act(() => failed('notes/b.md'))
+  api.getReviewState.mockResolvedValue({ reviews: [], undoable: [] })
+  act(() => {
+    failed('notes/a.md')
+    emitReview({ kind: 'changed' })
+  })
+  await waitFor(() => expect(screen.queryByText('AI suggested 1 change to this file')).toBeNull())
+  const panel = screen.getByTestId('editor-panel')
+  const notice = await within(panel).findByRole('alert')
+  expect(notice).toHaveClass('cb-review-ended')
+  expect(notice).toHaveTextContent('This file changed after the AI suggested the edit.')
+  fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss' }))
+  expect(within(panel).queryByRole('alert')).toBeNull()
+})
+
+it('a new review for the file takes the ended-review notice away', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const api = actionProject()
+  api.readDoc.mockResolvedValue({ content: 'old\n', mtimeMs: 1 })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'a' }))
+  const panel = screen.getByTestId('editor-panel')
+  await waitFor(() => expect(panel.querySelector('.cb-page .ProseMirror')).toBeTruthy())
+  act(() =>
+    emitReview({
+      kind: 'chatStatus',
+      chatId: CHAT_ID,
+      relPath: 'notes/a.md',
+      reviewId: 'review-1',
+      status: 'failed',
+      error: 'Gone.'
+    })
+  )
+  expect(within(panel).getByRole('alert')).toHaveTextContent('Gone.')
+  reviewing(api, ['notes/a.md'])
+  api.getReview.mockResolvedValue(VIEW_A)
+  act(() => emitReview({ kind: 'changed' }))
+  expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
+  expect(within(panel).queryByText('Gone.')).toBeNull()
+})
+
+it('a new-file review that ends as failed shows its reason', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const api = actionProject()
+  const state = reviewing(api, ['notes/new.md'], 'create')
+  chatChanged(api, state, 'notes/new.md', 'create')
+  api.getReview.mockResolvedValue({
+    relPath: 'notes/new.md',
+    kind: 'create',
+    version: 1,
+    base: '',
+    spots: [{ id: 's0', baseStart: 0, baseEnd: 0, removed: [], added: ['Fresh.\n'], owners: [] }]
+  })
+  render(<App />)
+  const chat = await screen.findByTestId('chat-panel')
+  fireEvent.click(await within(chat).findByRole('button', { name: 'Review' }))
+  expect(await screen.findByText('AI suggested this new file')).toBeInTheDocument()
+  api.getReviewState.mockResolvedValue({ reviews: [], undoable: [] })
+  act(() => {
+    emitReview({
+      kind: 'chatStatus',
+      chatId: CHAT_ID,
+      relPath: 'notes/new.md',
+      reviewId: 'review-1',
+      status: 'failed',
+      error: 'Something went wrong with that file.'
+    })
+    emitReview({ kind: 'changed' })
+  })
+  expect(await screen.findByText('Choose a file from the project')).toBeInTheDocument()
+  await act(async () => {})
+  const panel = screen.getByTestId('editor-panel')
+  expect(within(panel).getByRole('alert')).toHaveTextContent('Something went wrong with that file.')
+})

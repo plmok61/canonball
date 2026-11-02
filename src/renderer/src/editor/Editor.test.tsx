@@ -750,3 +750,48 @@ it('clicking Undo calls undoAccept and shows an error in the line', async () => 
   await waitFor(() => expect(api.undoAccept).toHaveBeenCalledWith('/p', 'canon/mara.md'))
   expect(await screen.findByRole('alert')).toHaveTextContent('The file changed since.')
 })
+
+it('a review that ended shows its reason above the text until dismissed', async () => {
+  reviewStub()
+  const onDismiss = vi.fn()
+  const { container } = render(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={null}
+      reviewEnded="This file changed after the AI suggested the edit."
+      onReviewEndedDismiss={onDismiss}
+    />
+  )
+  await ready()
+  const notice = screen.getByRole('alert')
+  expect(notice).toHaveClass('cb-review-ended')
+  expect(notice).toHaveTextContent('This file changed after the AI suggested the edit.')
+  // Above the text.
+  const page = container.querySelector('.cb-page-scroll')!
+  expect(notice.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  expect(onDismiss).toHaveBeenCalledTimes(1)
+})
+
+it('typing dismisses the ended-review notice', async () => {
+  reviewStub()
+  const onDismiss = vi.fn()
+  render(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={null}
+      reviewEnded="Gone."
+      onReviewEndedDismiss={onDismiss}
+    />
+  )
+  const editor = await ready()
+  expect(onDismiss).not.toHaveBeenCalled()
+  act(() => {
+    editor.commands.insertContent('typed ')
+  })
+  expect(onDismiss).toHaveBeenCalled()
+})

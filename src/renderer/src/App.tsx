@@ -4,7 +4,9 @@ import { ChatPanel } from './chat/ChatPanel'
 import { Editor } from './editor/Editor'
 import { flushAll } from './editor/saveRegistry'
 import { isProtected } from '../../shared/protection'
+import { STATUS_LABEL } from '../../shared/changes'
 import { isAtOrUnder } from '../../shared/fileNames'
+import { ReviewEndedNotice } from './review/ReviewEndedNotice'
 import { ReviewPane } from './review/ReviewPane'
 import { useReviewState } from './review/useReviewState'
 import { SettingsDialog } from './settings/SettingsDialog'
@@ -38,6 +40,15 @@ function App(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  /**
+   * Why the last review of the open file ended undecided, until dismissed. `gone`: the
+   * review state no longer lists the ended review.
+   */
+  const [reviewEnded, setReviewEnded] = useState<{
+    relPath: string
+    error: string
+    gone: boolean
+  } | null>(null)
   const [selection, setSelection] = useState<Selection>({ paths: [], anchor: null })
   const [refreshed, setRefreshed] = useState<{ root: string; tree: TreeNode[] } | null>(null)
   const [protectionState, setProtectionState] = useState<{
@@ -179,6 +190,10 @@ function App(): React.JSX.Element {
   useEffect(() => {
     if (!root) return
     return window.canonball.onReviewEvent((e) => {
+      // A review of the file on screen ended undecided: say why, in the file.
+      if (e.kind === 'chatStatus' && e.status === 'failed' && e.relPath === selectedRef.current) {
+        setReviewEnded({ relPath: e.relPath, error: e.error ?? STATUS_LABEL.failed, gone: false })
+      }
       if (e.kind !== 'fileWritten') return
       window.canonball
         .refreshTree()
@@ -295,9 +310,35 @@ function App(): React.JSX.Element {
       ? null
       : (reviewState.reviews.find((r) => r.relPath === selectedPath) ?? null)
 
+  // The status arrives before the review state drops the ended review. Once it is gone, a
+  // review listed again at the path is a new one, and the notice goes; so it does when
+  // another file is opened. A new file that never reached disk is let go of, so the notice
+  // stays through the empty panel.
+  if (reviewEnded) {
+    const listed = reviewState.reviews.some((r) => r.relPath === reviewEnded.relPath)
+    if (
+      (listed && reviewEnded.gone) ||
+      (selectedPath !== null && selectedPath !== reviewEnded.relPath)
+    ) {
+      setReviewEnded(null)
+    } else if (!listed && !reviewEnded.gone) {
+      setReviewEnded({ ...reviewEnded, gone: true })
+    }
+  }
+  const endedNotice = reviewEnded ? (
+    <ReviewEndedNotice error={reviewEnded.error} onDismiss={() => setReviewEnded(null)} />
+  ) : null
+
   /** The editor panel: a new-file review, the file itself, or nothing chosen. */
   const editorPanel = (at: ProjectInfo): React.JSX.Element => {
-    if (selectedPath === null) return <p className="editor-empty">Choose a file from the project</p>
+    if (selectedPath === null) {
+      return (
+        <>
+          {endedNotice}
+          <p className="editor-empty">Choose a file from the project</p>
+        </>
+      )
+    }
     if (selectedReview?.kind === 'create') {
       return (
         <ReviewPane
@@ -310,7 +351,12 @@ function App(): React.JSX.Element {
     }
     // A rejected new file never reached disk; once accepted it shows up in the tree.
     if (openedNew === selectedPath && !inTree(sorted, selectedPath)) {
-      return <p className="editor-empty">Choose a file from the project</p>
+      return (
+        <>
+          {endedNotice}
+          <p className="editor-empty">Choose a file from the project</p>
+        </>
+      )
     }
     return (
       <Editor
@@ -320,6 +366,8 @@ function App(): React.JSX.Element {
         reloadToken={reloadToken}
         review={selectedReview}
         undoable={reviewState.undoable.some((u) => u.relPath === selectedPath)}
+        reviewEnded={reviewEnded?.error ?? null}
+        onReviewEndedDismiss={() => setReviewEnded(null)}
       />
     )
   }
