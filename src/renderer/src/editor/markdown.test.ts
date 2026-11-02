@@ -4,7 +4,7 @@ import { join, relative, resolve } from 'node:path'
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createExtensions } from './extensions'
-import { loadIntoEditor, serializeEditor, splitFrontMatter } from './markdown'
+import { loadIntoEditor, markdownToNodes, serializeEditor, splitFrontMatter } from './markdown'
 
 const repoRoot = resolve(__dirname, '../../../..')
 const templateDir = join(repoRoot, 'template')
@@ -251,5 +251,13 @@ describe('markdown round trip', () => {
     editor.on('update', () => updates++)
     loadIntoEditor(editor, '# Title\n\nText.\n')
     expect(updates).toBe(0)
+  })
+})
+
+describe('markdownToNodes', () => {
+  it('turns a list item block into a list node', () => {
+    const nodes = markdownToNodes(newEditor(), '- one\n')
+    expect(nodes).toHaveLength(1)
+    expect(nodes[0].type).toBe('bulletList')
   })
 })

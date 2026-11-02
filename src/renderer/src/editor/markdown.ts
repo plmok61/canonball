@@ -98,6 +98,11 @@ export function loadIntoEditor(editor: Editor, md: string): OpenDoc {
   return { frontMatter }
 }
 
+/** Parses markdown into top-level nodes with the same preprocessing as loadIntoEditor. */
+export function markdownToNodes(editor: Editor, md: string): JSONContent[] {
+  return liftLeadingAtoms(requireMarkdown(editor).parse(md)).content ?? []
+}
+
 export function serializeEditor(editor: Editor, doc: OpenDoc): string {
   const body = requireMarkdown(editor).serialize(editor.getJSON()).replace(/\s+$/, '')
   return (doc.frontMatter ?? '') + (body ? `${body}\n` : '')
