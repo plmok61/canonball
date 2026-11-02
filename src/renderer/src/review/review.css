@@ -61,7 +61,9 @@
   text-decoration: none;
 }
 .cb-review-spot-buttons button {
-  font: 12px system-ui, sans-serif;
+  font:
+    12px system-ui,
+    sans-serif;
   cursor: pointer;
   padding: 1px 8px;
   border-radius: 5px;

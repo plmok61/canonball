@@ -42,7 +42,9 @@ describe('useReviewState', () => {
         return () => {}
       }
     }
-    const { result, rerender } = renderHook(({ root }) => useReviewState(root), { initialProps: { root: '/p' } })
+    const { result, rerender } = renderHook(({ root }) => useReviewState(root), {
+      initialProps: { root: '/p' }
+    })
     act(() => handler({ kind: 'changed' }))
     await act(async () => {
       resolvers[1]({ reviews: [], undoable: ['new'] })

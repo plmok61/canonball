@@ -5,16 +5,15 @@ const EMPTY: ReviewState = { reviews: [], undoable: [] }
 
 /** The project's reviews, refetched on every review event. */
 export function useReviewState(root: string): ReviewState {
-  const [state, setState] = useState<ReviewState>(EMPTY)
+  const [loaded, setLoaded] = useState<{ root: string; state: ReviewState } | null>(null)
   useEffect(() => {
     let alive = true
     let latest = 0
-    setState(EMPTY)
     const load = (): void => {
       const mine = ++latest
       void window.canonball.getReviewState(root).then(
         (s) => {
-          if (alive && mine === latest) setState(s)
+          if (alive && mine === latest) setLoaded({ root, state: s })
         },
         () => {}
       )
@@ -26,5 +25,5 @@ export function useReviewState(root: string): ReviewState {
       off()
     }
   }, [root])
-  return state
+  return loaded?.root === root ? loaded.state : EMPTY
 }

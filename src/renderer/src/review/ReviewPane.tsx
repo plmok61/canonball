@@ -35,8 +35,9 @@ export function ReviewPane(props: {
   const [error, setError] = useState<string | null>(null)
   const current = useRef(0)
   const busy = useRef(false)
+  const [busyNow, setBusy] = useState(false)
+  const scrolledFor = useRef('')
   const scroller = useRef<HTMLDivElement>(null)
-  const latest = useRef(0)
 
   const editor = useEditor({
     extensions: createExtensions(),
@@ -44,43 +45,45 @@ export function ReviewPane(props: {
     immediatelyRender: false
   })
 
-  const load = useCallback(async (): Promise<void> => {
-    const mine = ++latest.current
-    try {
-      const view = await window.canonball.getReview(root, relPath)
-      if (mine !== latest.current) return
-      setError(null)
-      setReview(view)
-    } catch (e) {
-      if (mine === latest.current) setError(errorText(e))
-    }
-  }, [root, relPath])
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((t) => t + 1), [])
 
   useEffect(() => {
-    void load()
-    const counter = latest
+    let alive = true
+    window.canonball.getReview(root, relPath).then(
+      (view) => {
+        if (!alive) return
+        setError(null)
+        setReview(view)
+      },
+      (e: unknown) => {
+        if (alive) setError(errorText(e))
+      }
+    )
     return () => {
-      counter.current++
+      alive = false
     }
-  }, [load, version])
+  }, [root, relPath, version, tick])
 
   const decide = useCallback(
     async (spot: string, accept: boolean): Promise<void> => {
       if (!review || busy.current) return
       busy.current = true
+      setBusy(true)
       setError(null)
       try {
         const act = accept ? window.canonball.acceptChange : window.canonball.rejectChange
         await act(root, relPath, review.version, spot)
-        await load()
+        reload()
       } catch (e) {
-        if (errorText(e).includes(STALE_REVIEW)) await load()
+        if (errorText(e).includes(STALE_REVIEW)) reload()
         else setError(errorText(e))
       } finally {
         busy.current = false
+        setBusy(false)
       }
     },
-    [review, root, relPath, load]
+    [review, root, relPath, reload]
   )
   const decideRef = useRef(decide)
   useEffect(() => {
@@ -105,10 +108,20 @@ export function ReviewPane(props: {
         onDecide: (spot, accept) => void decideRef.current(spot, accept)
       })
     )
-    current.current = 0
-    const first = scroller.current?.querySelector('[data-spot]')
-    first?.scrollIntoView?.({ block: 'center' })
-  }, [editor, review])
+    // Jump to the first change when a file is first shown; later decisions keep the position.
+    const key = `${root}\n${relPath}`
+    if (scrolledFor.current !== key) {
+      scrolledFor.current = key
+      current.current = 0
+      scroller.current?.querySelector('[data-spot]')?.scrollIntoView?.({ block: 'center' })
+    }
+  }, [editor, review, root, relPath])
+
+  useEffect(() => {
+    scroller.current
+      ?.querySelectorAll<HTMLButtonElement>('.cb-review-spot-buttons button')
+      .forEach((b) => (b.disabled = busyNow))
+  }, [busyNow, review])
 
   const groups = (): string[] => {
     const ids: string[] = []
@@ -164,12 +177,13 @@ export function ReviewPane(props: {
             </>
           )}
           <span className="cb-review-grow" />
-          <button type="button" onClick={() => void decide('all', false)}>
+          <button type="button" disabled={busyNow} onClick={() => void decide('all', false)}>
             {isCreate ? 'Reject' : 'Reject all'}
           </button>
           <button
             type="button"
             className="cb-review-primary"
+            disabled={busyNow}
             onClick={() => void decide('all', true)}
           >
             {isCreate ? 'Accept' : 'Accept all'}

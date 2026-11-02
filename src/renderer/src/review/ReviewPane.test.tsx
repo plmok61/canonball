@@ -79,16 +79,58 @@ describe('ReviewPane', () => {
     expect(api.acceptChange).toHaveBeenCalledWith('/p', 'canon/mara.md', 1, 's1')
   })
 
-  it('rejecting one spot and all', async () => {
+  it('rejecting one spot sends its id', async () => {
     const api = stub()
     render(<ReviewPane root="/p" relPath="canon/mara.md" version={1} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reject change 1' }))
     expect(api.rejectChange).toHaveBeenCalledWith('/p', 'canon/mara.md', 1, 's0')
-    // The pane ignores clicks until the first decision has settled.
-    await waitFor(() => {
-      fireEvent.click(screen.getByRole('button', { name: 'Accept all' }))
-      expect(api.acceptChange).toHaveBeenCalledWith('/p', 'canon/mara.md', 1, 'all')
+  })
+
+  it('Reject all and Accept all send all', async () => {
+    const api = stub()
+    render(<ReviewPane root="/p" relPath="canon/mara.md" version={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject all' }))
+    expect(api.rejectChange).toHaveBeenCalledWith('/p', 'canon/mara.md', 1, 'all')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept all' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Accept all' }))
+    expect(api.acceptChange).toHaveBeenCalledWith('/p', 'canon/mara.md', 1, 'all')
+  })
+
+  it('disables every button while a decision is in flight', async () => {
+    const api = stub()
+    let done: () => void = () => {}
+    api.acceptChange.mockReturnValue(new Promise<void>((r) => (done = r)))
+    render(<ReviewPane root="/p" relPath="canon/mara.md" version={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept change 1' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept all' })).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'Reject all' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Accept change 2' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reject change 2' })).toBeDisabled()
+    done()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept all' })).toBeEnabled())
+  })
+
+  it('does not jump back to the first change after a decision', async () => {
+    const api = stub()
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    render(<ReviewPane root="/p" relPath="canon/mara.md" version={1} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept change 2' }))
+    await waitFor(() => expect(api.getReview).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept all' })).toBeEnabled())
+    expect(scroll).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows buttons on the Change not shown placeholder', async () => {
+    const api = stub({
+      ...EDIT,
+      spots: [{ id: 's0', baseStart: 1, baseEnd: 1, removed: [], added: ['\n'], owners: [] }]
     })
+    render(<ReviewPane root="/p" relPath="canon/mara.md" version={1} />)
+    expect(await screen.findByText(/Change not shown/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept change 1' }))
+    expect(api.acceptChange).toHaveBeenCalledWith('/p', 'canon/mara.md', 1, 's0')
+    expect(screen.getByRole('button', { name: 'Reject change 1' })).toBeInTheDocument()
   })
 
   it('marks removed and added text', async () => {
@@ -130,6 +172,9 @@ describe('ReviewPane', () => {
     expect(container.querySelectorAll('.cb-review-spot-buttons')).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
     expect(api.acceptChange).toHaveBeenCalledWith('/p', 'notes/new.md', 3, 'all')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    expect(api.rejectChange).toHaveBeenCalledWith('/p', 'notes/new.md', 3, 'all')
   })
 
   it('says 1 change in the singular', async () => {
