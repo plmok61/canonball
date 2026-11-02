@@ -1,6 +1,6 @@
 # Chat tabs and in-file review
 
-Date: 2026-11-01. Status: design, awaiting approval.
+Date: 2026-11-01. Status: built.
 
 ## Why
 

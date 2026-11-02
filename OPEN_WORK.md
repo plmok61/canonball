@@ -53,14 +53,13 @@ Work on the Canonball desktop app that isn't done yet. Move items to `COMPLETED_
     - There are no IPC handler tests for the new channels (Phase 5's `applyProposal`/`rejectProposal` included).
 - Phase 5 (AI file tools & proposals):
   - Tools are in `src/main/ai/tools.ts` (`FILE_TOOLS`, `createToolRunner`). Errors go back to the model as tool results starting with `Error: `. The loop in `chatService.ts` stops after 10 tool rounds (`MAX_TOOL_ROUNDS`).
-  - Proposals live in main memory (`src/main/ai/proposals.ts`, `createProposalStore`), keyed by UUID and project root, and are cleared on project switch. Accept re-reads the file through `aiAccess`, refuses if it no longer equals `before`, and writes through `aiAccess.write`/`create`. Cards and statuses are saved on the assistant message in the chat file.
+  - Proposal cards and the proposal store were replaced by in-file review (see Chat tabs and review below). Edits still go through `aiAccess.write`/`create`, and only after the writer accepts.
   - The system prompt is built per request by `buildInstructions` (`src/main/ai/instructions.ts`) from the base text, tool or fallback rules, and top-level `memory/*.md` (20,000 characters each). Phase 6's session block is appended last.
   - Fallback (`src/main/ai/fallback.ts`): used when a tools request fails with 400/404/422/501 and a body mentioning tool/function; the `provider:model` pair is remembered for the app session, with no notice. Readable files are packed up to 24,000 characters (memory excluded, since it's already in the instructions; protected files last). Edits use `<canonball-edit path>`/`<canonball-create path>` tags, which are filtered from the streamed text.
   - Google: tools with no parameters are sent without a `parameters` field (Gemini can reject an empty `properties` object). Not yet checked against the live API.
   - Known gaps:
     - The writer typing in the file while an Accept is running can autosave over the AI edit while the card says Accepted (`writeDoc` has no precondition).
     - `rejectsTools` matches broadly: an OpenAI context-length 400 mentions "functions", so it can put a model in fallback for the session.
-    - Switching chat threads during an Accept leaves that thread's saved card `pending`; a later Accept says "no longer available" though the edit landed.
     - A `reloadToken` bump that arrives before the editor finishes loading is dropped until the next window focus.
     - OpenAI-compatible tool-call deltas without an `index` (some local servers) collapse into one call.
     - Fallback tag parsing accepts double-quoted `path` only; the packer reads files it then skips for size.
@@ -69,13 +68,28 @@ Work on the Canonball desktop app that isn't done yet. Move items to `COMPLETED_
   - A session is a chat thread with `session: { goal, endedAt? }`. The renderer (`src/renderer/src/chat/useSession.ts`, `SessionStart.tsx`, `SessionBanner.tsx`) sends `session: { goal, phase: 'brainstorm' | 'end' }` with each request until the session ends. `parseChatRequest` validates it in main.
   - The session block is built per request in `src/main/ai/sessions.ts` (`buildSessionBlock`), and `buildInstructions` appends it last. It holds the stance, the goal, the previous log's Next Session, the end rules (phase `end` only), and in tools mode the readable `canon/` and `notes/` packed by `packFiles` (24,000 characters). It is rebuilt in fallback form when a request falls back.
   - Session logs are the visible top-level `sessions/*.md` files except `README.md` and `session-template.md`. The newest is the one that sorts last by numeric `localeCompare`. The next log is `sessions/session-<N+1>.md`, from the highest `session-<N>.md`. The template is the project's `sessions/session-template.md`, or a built-in copy if that file is missing.
-  - Stacked edits: the proposal store keeps each edit's `old_text`/`new_text` pairs. On Accept, if the file has moved on, it re-applies them when every `old_text` is still found exactly once, and otherwise refuses with "changed since". Applies run one at a time, so two Accepts on one file can't race.
   - Known gaps:
     - The previous log is found at request time, so a log the writer saves mid-session is read on the next message.
     - End session runs once. If the model forgets the log, or the log card fails or is rejected, there's no "write the log again" button (the writer can ask in chat).
     - If a second session ends before the first log is accepted, both logs target the same `session-N.md`, and the second Accept fails with "File already exists".
     - An empty end reply (no text and no cards) leaves the session open.
     - `loadProjectAccess` runs for every request with a project open, including plain chat.
+- Chat tabs and review (replaced the proposal cards; design: `docs/superpowers/specs/2026-11-01-chat-tabs-and-review-design.md`):
+  - Main: `src/main/ai/edits.ts` (edit specs and errors), `src/main/ai/reviews.ts` (review store, Accept/Reject, Undo), `src/main/chats.ts` (saved chats, open tabs). Shared: `src/shared/blocks.ts` (splits a file into blocks, finds front matter), `changes.ts`, `reviews.ts`. Renderer: `src/renderer/src/review/` (the in-file diff view) and `src/renderer/src/chat/` (`ChatPanel`, `ChatTab`, `TabBar`, `ClosePrompt`, `History`, `FilesChanged`).
+  - One review per file. A second AI edit to a file already in review is merged into that review, not shown separately. Edits are matched by exact text found once; when the writer's changes move a spot, the review re-anchors it, and a spot it can't place is dropped.
+  - The file is read-only while it is in review. Renaming, moving, trashing or protecting a file in review asks first and then rejects the review.
+  - `saveChat` merges before it writes: a change status already decided (accepted, rejected, partly accepted, undone) in the saved file is kept over an older `pending` copy from the renderer, so a tab saving late can't undo a decision.
+  - Reviews and Undo don't survive quitting. On the next launch, a change still waiting shows "No longer available". Open tabs are remembered per project in the app settings (`src/main/appSettings.ts`).
+  - Undo is one step: it restores the file as it was before the last Accept, and goes away once the writer edits the file.
+  - Known gaps:
+    - An accepted new file has no Undo (the AI has no delete).
+    - If the writer types exactly the AI's text, the review ends as failed rather than settling quietly.
+    - Front matter detection handles LF line endings and `---` fences only. A scene break followed by a `Word: text` line and a later `---` can be taken for front matter.
+    - A collapsed folder in the tree shows no review marker for files inside it.
+    - A spot that shows no text gets a "Change not shown" placeholder paragraph carrying its buttons.
+    - The chat status event is sent before the saved status finishes writing. Deleting a chat from History leaves its id in the stored tabs until the renderer updates them.
+    - Redo of a created file in the tree isn't guarded against an open review. There is no timeout on the reload after a review ends.
+    - Close buttons sit inside the tab list, which isn't strict ARIA.
 - File tree actions (`src/renderer/src/tree/useFileActions.ts`):
   - Known gap: the orphaned-autosave race. Before a rename, move or trash of the open file, the app calls `flushAll()`. Then the Editor (keyed by root and path) unmounts, and any unsaved autosave is handed to `saveRegistry.orphan` under the old path. The window is one IPC round-trip, so this is very unlikely. The fix belongs in Editor/saveRegistry: re-key or drop the orphan when its path moves or is trashed.
     - (a) If the writer types after `flushAll` but before a file rename or trash returns, the orphan's retry `writeDoc` can recreate the old path.
