@@ -65,7 +65,7 @@ export function History({ summaries, reviewState, onOpen, onDelete }: Props): Re
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
-      <ul className="cb-history-list" aria-label="Chat history">
+      <ul className="cb-history-list" aria-label="Chats">
         {shown.map((s) => (
           <li key={s.id} className="cb-history-row">
             <div className="cb-history-main">

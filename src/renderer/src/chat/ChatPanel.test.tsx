@@ -467,7 +467,7 @@ it('history lists chats newest first, filters by title and opens a chat as a tab
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  const list = screen.getByRole('list', { name: 'Chat history' })
+  const list = screen.getByRole('list', { name: 'Chats' })
   expect(
     within(list)
       .getAllByRole('listitem')
@@ -479,12 +479,12 @@ it('history lists chats newest first, filters by title and opens a chat as a tab
   await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
   expect(selectedTab()).toHaveTextContent('Harbor timeline')
   expect(await within(shownTab()).findByText('when did the harbor flood')).toBeInTheDocument()
-  expect(screen.queryByRole('list', { name: 'Chat history' })).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Chats' })).toBeNull()
   // A chat that's already open switches to its tab instead.
   fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
   fireEvent.click(screen.getByRole('button', { name: 'Mara’s family' }))
+  await waitFor(() => expect(selectedTab()).toHaveTextContent('Mara’s family'))
   expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline'])
-  expect(selectedTab()).toHaveTextContent('Mara’s family')
 })
 
 it('deleting from history asks, then removes the file and closes its tab', async () => {
@@ -505,7 +505,7 @@ it('deleting from history asks, then removes the file and closes its tab', async
     api.deleteChat.mock.invocationCallOrder[0]
   )
   await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
-  const list = screen.getByRole('list', { name: 'Chat history' })
+  const list = screen.getByRole('list', { name: 'Chats' })
   await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1))
   expect(within(list).queryByText('Mara’s family')).toBeNull()
   expect(api.setChatTabs).toHaveBeenLastCalledWith('/p', { open: [B], active: B })
@@ -548,6 +548,70 @@ it('deleting an open chat waits for its saves first', async () => {
     api.saveChat.mock.invocationCallOrder.at(-1)!
   )
   await waitFor(() => expect(tabNames()).toEqual(['New chat']))
+})
+
+/** B is replying in the shown tab, and its next save waits for `finishSave`. */
+async function replyingInB(api: Api): Promise<{ req: ChatRequest; finishSave: () => void }> {
+  await within(await screen.findByRole('tabpanel')).findByText('when did the harbor flood')
+  const req = await sendMessage(api, 'and after?')
+  fire({ requestId: req.requestId, kind: 'delta', text: 'In spring' })
+  let finishSave: () => void = () => {}
+  api.saveChat.mockReturnValueOnce(new Promise<void>((r) => (finishSave = r)))
+  return { req, finishSave: () => finishSave() }
+}
+
+it('a chat deleted right after its tab closes waits for that tab to finish saving', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: B } })
+  render(panel())
+  const { req, finishSave } = await replyingInB(api)
+  fireEvent.click(screen.getByRole('button', { name: 'Close Harbor timeline' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Harbor timeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await act(async () => {})
+  expect(api.deleteChat).not.toHaveBeenCalled()
+  // The stopped reply saves, then the file goes.
+  fire({ requestId: req.requestId, kind: 'done', stopped: true })
+  await act(async () => finishSave())
+  await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith('/p', B))
+  expect(api.deleteChat.mock.invocationCallOrder[0]).toBeGreaterThan(
+    api.saveChat.mock.invocationCallOrder.at(-1)!
+  )
+  const list = screen.getByRole('list', { name: 'Chats' })
+  await waitFor(() => expect(within(list).queryByText('Harbor timeline')).toBeNull())
+  await act(async () => {})
+  expect(within(list).queryByText('Harbor timeline')).toBeNull()
+})
+
+it('a chat reopened right after its tab closes loads once that tab has saved', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: B } })
+  render(panel())
+  const { req, finishSave } = await replyingInB(api)
+  fireEvent.click(screen.getByRole('button', { name: 'Close Harbor timeline' }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family']))
+  const loads = api.loadChat.mock.calls.length
+  fireEvent.click(screen.getByRole('button', { name: 'Chat history' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Harbor timeline' }))
+  await act(async () => {})
+  expect(tabNames()).toEqual(['Mara’s family'])
+  expect(api.loadChat).toHaveBeenCalledTimes(loads)
+  fire({ requestId: req.requestId, kind: 'done', stopped: true })
+  await act(async () => finishSave())
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  expect(api.loadChat).toHaveBeenCalledTimes(loads + 1)
+  expect(api.loadChat.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(
+    api.saveChat.mock.invocationCallOrder.at(-1)!
+  )
+})
+
+it('closing a background tab with waiting changes shows it before asking', async () => {
+  stub({ chats: summaries, threads, tabs: { open: [A, B], active: B } })
+  render(panel({ reviewState: waitingOnA }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  fireEvent.click(screen.getByRole('button', { name: 'Close Mara’s family' }))
+  expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+  expect(selectedTab()).toHaveTextContent('Mara’s family')
 })
 
 it('Brainstorm opens the session form in a new tab', async () => {

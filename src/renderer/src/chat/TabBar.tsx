@@ -47,7 +47,7 @@ export function TabBar({
 
   return (
     <div className="cb-tabbar">
-      <div className="cb-tabs" role="tablist" aria-label="Chats" ref={list}>
+      <div className="cb-tabs" role="tablist" aria-label="Open chats" ref={list}>
         {tabs.map((t, i) => {
           const selected = t.tabId === activeTabId
           return (

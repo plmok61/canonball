@@ -28,7 +28,7 @@ const waitingOnA: ReviewState = {
 }
 
 const rows = (): string[] =>
-  within(screen.getByRole('list', { name: 'Chat history' }))
+  within(screen.getByRole('list', { name: 'Chats' }))
     .queryAllByRole('listitem')
     .map((li) => within(li).getAllByRole('button')[0].textContent ?? '')
 

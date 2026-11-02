@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiStatus, ChatSummary, ModelList } from '../../../shared/ai'
 import type { ChatTabs, ReviewState } from '../../../shared/reviews'
 import { ChatHeader } from './ChatHeader'
 import { hasConnection, hasWaitingFor, message, parseChoice, tabElementId } from './chatPanelState'
-import { ChatTab, type ChatTabHandle } from './ChatTab'
+import { ChatTab, type ChatTabHandle, type ChatTabProps } from './ChatTab'
 import { ClosePrompt } from './ClosePrompt'
 import { History } from './History'
 import { TabBar } from './TabBar'
@@ -111,6 +111,19 @@ function opening(list: ChatSummary[], saved: ChatTabs): Tabs {
   return { tabs, activeTabId: active.tabId }
 }
 
+/** A ChatTab whose handle is registered under its tab id, with one ref callback for its life. */
+function RegisteredTab({
+  tabId,
+  register,
+  ...props
+}: ChatTabProps & {
+  tabId: string
+  register(tabId: string, h: ChatTabHandle | null): void
+}): React.JSX.Element {
+  const ref = useCallback((h: ChatTabHandle | null) => register(tabId, h), [register, tabId])
+  return <ChatTab ref={ref} {...props} />
+}
+
 /** The chat panel: tab bar, controls, history and one ChatTab per open chat. */
 export function ChatPanel({
   root,
@@ -128,8 +141,13 @@ export function ChatPanel({
   const [prompt, setPrompt] = useState<{ tabId: string; busy: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const handles = useRef(new Map<string, ChatTabHandle>())
+  /** Closing tabs' settles, by chat id: History waits on them so a late save can't win. */
+  const settling = useRef(new Map<string, Promise<void>>())
+  /** Chats deleted from History; a save reported for one of them is ignored. */
+  const deleted = useRef(new Set<string>())
   const stateRef = useRef(state)
   const reviewRef = useRef(reviewState)
+  const summariesRef = useRef(summaries)
   /** The tabs last read from or written to the app settings. */
   const stored = useRef<ChatTabs | null>(null)
   const alive = useRef(true)
@@ -137,6 +155,7 @@ export function ChatPanel({
   useEffect(() => {
     stateRef.current = state
     reviewRef.current = reviewState
+    summariesRef.current = summaries
   })
 
   const addError = (text: string): void => {
@@ -242,15 +261,34 @@ export function ChatPanel({
     const handle = handles.current.get(tabId)
     change((s) => takeOff(s, tabId, handle !== undefined))
     if (!handle) return
+    const chatId = handle.chatId()
+    const settled = handle.settle()
+    const done = settled.catch(() => {})
+    if (chatId) settling.current.set(chatId, done)
     try {
-      await handle.settle()
+      await settled
     } finally {
+      if (chatId && settling.current.get(chatId) === done) settling.current.delete(chatId)
       if (alive.current) change((s) => unmount(s, tabId))
     }
   }
 
+  /** Resolves once no closing tab is still saving this chat. */
+  const settled = async (chatId: string): Promise<void> => {
+    let pending: Promise<void> | undefined
+    while ((pending = settling.current.get(chatId))) await pending
+  }
+
+  /** Stable, so each tab's ref callback stays the same for the tab's whole life. */
+  const register = useCallback((tabId: string, h: ChatTabHandle | null): void => {
+    if (h) handles.current.set(tabId, h)
+    else handles.current.delete(tabId)
+  }, [])
+
   const closeTab = (tabId: string): void => {
     if (handles.current.get(tabId)?.hasWaiting()) {
+      // The prompt is about the tab on screen.
+      select(tabId)
       setPrompt({ tabId, busy: false })
       return
     }
@@ -289,14 +327,17 @@ export function ChatPanel({
         )
       : undefined
 
-  const openFromHistory = (chatId: string): void => {
+  /** A chat still saving in a closing tab opens once that save is done, so it loads current. */
+  const openFromHistory = async (chatId: string): Promise<void> => {
     setHistoryOpen(false)
+    await settled(chatId)
+    if (!alive.current || deleted.current.has(chatId)) return
     const tab = tabFor(chatId)
     if (tab) {
       select(tab.tabId)
       return
     }
-    const title = summaries.find((s) => s.id === chatId)?.title ?? NEW_TITLE
+    const title = summariesRef.current.find((s) => s.id === chatId)?.title ?? NEW_TITLE
     addTab(makeTab(chatId, title))
   }
 
@@ -310,14 +351,18 @@ export function ChatPanel({
       if (prompt?.tabId === tab.tabId) setPrompt(null)
       await removeTab(tab.tabId)
     }
+    // A tab closed just before may still be saving this chat.
+    await settled(chatId)
     if (hasWaitingFor(reviewRef.current, chatId)) {
       await window.canonball.rejectChatChanges(root, chatId)
     }
     await window.canonball.deleteChat(root, chatId)
+    deleted.current.add(chatId)
     if (alive.current) setSummaries((list) => list.filter((s) => s.id !== chatId))
   }
 
   const savedIn = (tabId: string, summary: ChatSummary): void => {
+    if (deleted.current.has(summary.id)) return
     change((s) => ({
       ...s,
       tabs: s.tabs.map((t) =>
@@ -364,7 +409,7 @@ export function ChatPanel({
         <History
           summaries={summaries}
           reviewState={reviewState}
-          onOpen={openFromHistory}
+          onOpen={(id) => void openFromHistory(id)}
           onDelete={deleteFromHistory}
         />
       )}
@@ -392,11 +437,9 @@ export function ChatPanel({
             className="cb-chat-tabpanel"
             hidden={!active}
           >
-            <ChatTab
-              ref={(h) => {
-                if (h) handles.current.set(t.tabId, h)
-                else handles.current.delete(t.tabId)
-              }}
+            <RegisteredTab
+              tabId={t.tabId}
+              register={register}
               root={root}
               chatId={t.chatId}
               active={active}
