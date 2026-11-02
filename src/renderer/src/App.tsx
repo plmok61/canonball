@@ -190,6 +190,39 @@ function App(): React.JSX.Element {
     })
   }, [root])
 
+  // A new file whose review ended without it reaching disk (Reject) is let go of. The
+  // tree is read again first: after an Accept the file is there, just not shown yet.
+  const newGone =
+    root !== undefined &&
+    openedNew !== null &&
+    openedNew === selectedPath &&
+    !reviewState.reviews.some((r) => r.relPath === openedNew) &&
+    !inTree(sorted, openedNew)
+  useEffect(() => {
+    if (!newGone || !root || openedNew === null) return
+    let alive = true
+    const gone = openedNew
+    window.canonball
+      .refreshTree()
+      .then((t) => {
+        if (!alive) return
+        setRefreshed({ root, tree: t })
+        if (inTree(t, gone)) return
+        setOpenedNew(null)
+        setSelectedPath((p) => (p === gone ? null : p))
+        setSelection((prev) => ({
+          paths: prev.paths.filter((p) => p !== gone),
+          anchor: prev.anchor === gone ? null : prev.anchor
+        }))
+      })
+      .catch(() => {
+        // keep showing nothing; the next look tries again
+      })
+    return () => {
+      alive = false
+    }
+  }, [newGone, root, openedNew])
+
   /** Open a file with changes waiting, as clicking it in the tree does. */
   const onOpenReview = (relPath: string): void => {
     setSelection({ paths: [relPath], anchor: relPath })

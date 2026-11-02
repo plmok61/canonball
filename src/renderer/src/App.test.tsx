@@ -1279,6 +1279,133 @@ it('a new-file review shows the review pane in place of the editor', async () =>
   act(() => emitReview({ kind: 'changed' }))
   expect(await screen.findByText('Choose a file from the project')).toBeInTheDocument()
   expect(api.readDoc).not.toHaveBeenCalledWith('notes/new.md')
+  // The selection let go of it: a same-named file appearing later is not opened.
+  await act(async () => {})
+  api.refreshTree.mockResolvedValue([
+    folder('canon'),
+    folder('drafts'),
+    folder('notes', [file('notes/a.md'), file('notes/new.md')])
+  ])
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await screen.findByRole('button', { name: 'new' })
+  expect(screen.getByText('Choose a file from the project')).toBeInTheDocument()
+  expect(api.readDoc).not.toHaveBeenCalledWith('notes/new.md')
+})
+
+it('a file written during review shows its new text once the review ends', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const api = actionProject()
+  api.readDoc.mockResolvedValue({ content: 'old\n', mtimeMs: 1 })
+  reviewing(api, ['notes/a.md'])
+  api.getReview.mockResolvedValue(VIEW_A)
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  fireEvent.click(screen.getByRole('button', { name: 'a' }))
+  expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
+  // Accept all: main writes the file, then the review ends.
+  api.readDoc.mockResolvedValue({ content: 'new\n', mtimeMs: 2 })
+  act(() => emitReview({ kind: 'fileWritten', relPath: 'notes/a.md' }))
+  api.getReviewState.mockResolvedValue({ reviews: [], undoable: ['notes/a.md'] })
+  act(() => emitReview({ kind: 'changed' }))
+  await waitFor(() => expect(screen.queryByText(/AI suggested/)).toBeNull())
+  const page = (): Element | null =>
+    screen.getByTestId('editor-panel').querySelector('.cb-page .ProseMirror')
+  await waitFor(() => expect(page()).toHaveTextContent('new'))
+  await waitFor(() => expect(page()).toHaveAttribute('contenteditable', 'true'))
+  expect(screen.getByText('Changes accepted')).toBeInTheDocument()
+  expect(api.writeDoc).not.toHaveBeenCalled()
+})
+
+it('undoing a rename of a file in review warns and rejects first', async () => {
+  const api = actionProject()
+  api.moveExact.mockResolvedValue({ tree: actionTree, protection: draftsProtected })
+  render(<App />)
+  await renameAToB(api)
+  reviewing(api, ['notes/b.md'])
+  act(() => emitReview({ kind: 'changed' }))
+  await screen.findByLabelText('Changes waiting')
+  api.confirmDialog.mockClear()
+  focusTree()
+  act(() => menu!('undo'))
+  await waitFor(() =>
+    expect(api.moveExact).toHaveBeenCalledWith('/p', [{ from: 'notes/b.md', to: 'notes/a.md' }])
+  )
+  expect(api.confirmDialog).toHaveBeenCalledWith({ message: ONE, ok: 'Continue' })
+  expect(api.rejectFileChanges).toHaveBeenCalledWith('/p', ['notes/b.md'])
+  expect(api.rejectFileChanges.mock.invocationCallOrder[0]).toBeLessThan(
+    api.moveExact.mock.invocationCallOrder[0]
+  )
+})
+
+it('cancelling the warning on undo leaves the file and its review alone', async () => {
+  const api = actionProject()
+  api.moveExact.mockResolvedValue({ tree: actionTree, protection: draftsProtected })
+  render(<App />)
+  await renameAToB(api)
+  reviewing(api, ['notes/b.md'])
+  act(() => emitReview({ kind: 'changed' }))
+  await screen.findByLabelText('Changes waiting')
+  api.confirmDialog.mockClear().mockResolvedValue(false)
+  focusTree()
+  act(() => menu!('undo'))
+  await waitFor(() => expect(api.confirmDialog).toHaveBeenCalledTimes(1))
+  await act(async () => {})
+  expect(api.moveExact).not.toHaveBeenCalled()
+  expect(api.rejectFileChanges).not.toHaveBeenCalled()
+  // The step is still there to undo later.
+  api.confirmDialog.mockResolvedValue(true)
+  act(() => menu!('undo'))
+  await waitFor(() => expect(api.moveExact).toHaveBeenCalled())
+})
+
+it('redoing a trash of a file in review warns first', async () => {
+  const api = actionProject()
+  api.trashEntries.mockResolvedValue({
+    tree: [folder('canon'), folder('drafts'), folder('notes')],
+    protection: draftsProtected,
+    trashed: [{ id: 't1', from: 'notes/a.md', protectedEntries: [] }]
+  })
+  api.restoreEntries.mockResolvedValue({ tree: actionTree, protection: draftsProtected })
+  render(<App />)
+  api.showTreeMenu.mockResolvedValueOnce('trash')
+  await rightClick('Project', 'a')
+  await waitFor(() => expect(api.trashEntries).toHaveBeenCalledTimes(1))
+  focusTree()
+  act(() => menu!('undo'))
+  await waitFor(() => expect(api.restoreEntries).toHaveBeenCalled())
+  reviewing(api, ['notes/a.md'])
+  act(() => emitReview({ kind: 'changed' }))
+  await screen.findByLabelText('Changes waiting')
+  api.confirmDialog.mockClear()
+  focusTree()
+  act(() => menu!('redo'))
+  await waitFor(() => expect(api.trashEntries).toHaveBeenCalledTimes(2))
+  expect(api.confirmDialog).toHaveBeenCalledWith({ message: ONE, ok: 'Continue' })
+  expect(api.rejectFileChanges).toHaveBeenCalledWith('/p', ['notes/a.md'])
+})
+
+it('a cut pasted back into its own folder does not warn', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.pasteEntries.mockResolvedValue({
+    tree: actionTree,
+    protection: draftsProtected,
+    created: [],
+    moves: []
+  })
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  fireEvent.click(screen.getByRole('button', { name: 'a' }))
+  focusTree()
+  key('x', { metaKey: true })
+  key('v', { metaKey: true })
+  await waitFor(() =>
+    expect(api.pasteEntries).toHaveBeenCalledWith('/p', 'move', ['notes/a.md'], 'notes')
+  )
+  expect(api.confirmDialog).not.toHaveBeenCalled()
+  expect(api.rejectFileChanges).not.toHaveBeenCalled()
 })
 
 it('trashing a file in review warns, rejects, then trashes', async () => {

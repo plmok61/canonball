@@ -113,7 +113,7 @@ function Rows({
       .join(' ')
   const marker = (relPath: string): React.ReactNode =>
     ctx.reviews.has(relPath) ? (
-      <span className="cb-tree-review" aria-label="Changes waiting" />
+      <span className="cb-tree-review" role="img" aria-label="Changes waiting" />
     ) : null
   return (
     <>

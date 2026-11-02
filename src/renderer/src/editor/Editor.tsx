@@ -168,9 +168,9 @@ function FileEditor({
   }, [editor, relPath])
 
   /** Picks up a change made on disk (another app, an accepted AI edit) unless the writer has unsaved edits. */
-  const reloadFromDisk = (): void => {
-    if (!editor || !loaded || autosave.current?.dirty) return
-    void window.canonball
+  const reloadFromDisk = (): Promise<void> => {
+    if (!editor || !loaded || autosave.current?.dirty) return Promise.resolve()
+    return window.canonball
       .readDoc(relPath)
       .then((file) => {
         if (editor.isDestroyed || autosave.current?.dirty) return
@@ -189,7 +189,7 @@ function FileEditor({
   })
 
   useEffect(() => {
-    const onFocus = (): void => reloadRef.current()
+    const onFocus = (): void => void reloadRef.current()
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [])
@@ -199,7 +199,7 @@ function FileEditor({
   useEffect(() => {
     if (reloadToken === seenToken.current) return
     seenToken.current = reloadToken
-    reloadRef.current()
+    void reloadRef.current()
   }, [reloadToken])
 
   // Entering review: lock the editor at once, save the writer's typing, then show the review.
@@ -215,9 +215,11 @@ function FileEditor({
     const ready = editor && !editor.isDestroyed && autosave.current !== null
     if (!inReview) {
       if (ready && left) {
-        editor.setEditable(true, false)
-        // The decisions may have rewritten the file.
-        reloadRef.current()
+        // The decisions may have rewritten the file. Typing on the old text would save it
+        // over the accepted change, so the editor opens up only once the reload is done.
+        void reloadRef.current().finally(() => {
+          if (!editor.isDestroyed && !reviewing.current) editor.setEditable(true, false)
+        })
       }
       return
     }

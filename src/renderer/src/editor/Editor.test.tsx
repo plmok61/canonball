@@ -689,9 +689,39 @@ it('leaving review makes the editor editable again', async () => {
   rerender(
     <Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable={false} />
   )
-  await ready()
+  const editor = await ready()
+  expect(editor.isEditable).toBe(true)
+  expect(mainPage()).toHaveAttribute('contenteditable', 'true')
   expect(screen.queryByText(/AI suggested/)).toBeNull()
   expect(screen.getByRole('toolbar')).toBeInTheDocument()
+})
+
+it('leaving review stays read-only until the file is reloaded from disk', async () => {
+  const api = reviewStub()
+  const { rerender, container } = render(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={SUMMARY}
+      undoable={false}
+    />
+  )
+  await screen.findByText('AI suggested 1 change to this file')
+  await waitFor(() => expect(api.readDoc).toHaveBeenCalledTimes(1))
+  await act(async () => {})
+  let resolve: (v: { content: string; mtimeMs: number }) => void = () => {}
+  api.readDoc.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+  rerender(
+    <Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable={false} />
+  )
+  await act(async () => {})
+  expect(api.readDoc).toHaveBeenCalledTimes(2)
+  expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+  await act(async () => resolve({ content: 'Hello there\n', mtimeMs: 5 }))
+  const editor = await ready()
+  expect(editor.state.doc.textContent).toBe('Hello there')
+  expect(api.writeDoc).not.toHaveBeenCalled()
 })
 
 it('undo line disappears once the writer types', async () => {

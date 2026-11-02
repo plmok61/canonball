@@ -103,6 +103,22 @@ function withAncestors(relPath: string): string[] {
 
 const reversed = (moves: Move[]): Move[] => moves.map((m) => ({ from: m.to, to: m.from })).reverse()
 
+/** Paths an undo (`'undo'`) or redo of `step` moves, trashes or protects. */
+function stepSources(step: Step, dir: 'undo' | 'redo'): string[] {
+  switch (step.kind) {
+    case 'create':
+      return dir === 'undo' ? step.created : []
+    case 'move':
+      return step.moves.map((m) => (dir === 'undo' ? m.to : m.from))
+    case 'trash':
+      return dir === 'redo' ? step.items.map((i) => i.from) : []
+    case 'protect':
+      return dir === 'undo' ? step.delta.removed : step.delta.added
+    case 'removed':
+      return []
+  }
+}
+
 export function useFileActions({
   project,
   tree,
@@ -279,7 +295,8 @@ export function useFileActions({
   ): Promise<void> =>
     run(paths, async (at) => {
       if (mode === 'cut') {
-        const inReview = await confirmReviews(paths)
+        // An item already in `dest` does not move.
+        const inReview = await confirmReviews(paths.filter((p) => parentOf(p) !== dest))
         if (!inReview || !live(at)) return
         await rejectReviews(at, inReview)
         if (!live(at)) return
@@ -430,6 +447,10 @@ export function useFileActions({
           if (!ok) return
         }
       }
+      const inReview = await confirmReviews(stepSources(step, 'undo'))
+      if (!inReview || !live(at)) return
+      await rejectReviews(at, inReview)
+      if (!live(at)) return
       const done = await history.undo()
       if (!done || !live(at)) return
       if (done.kind === 'move') follow(reversed(done.moves))
@@ -440,8 +461,13 @@ export function useFileActions({
   const redo = async (): Promise<void> => {
     if (!project) return
     const history = historyFor(project)
-    if (!history.canRedo()) return
+    const step = history.peekRedo()
+    if (!step) return
     await run(selectedPath ? [selectedPath] : [], async (at) => {
+      const inReview = await confirmReviews(stepSources(step, 'redo'))
+      if (!inReview || !live(at)) return
+      await rejectReviews(at, inReview)
+      if (!live(at)) return
       const done = await history.redo()
       if (!done || !live(at)) return
       if (done.kind === 'move') follow(done.moves)
