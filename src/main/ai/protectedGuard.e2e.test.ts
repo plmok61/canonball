@@ -165,7 +165,13 @@ describe('the AI never writes protected files', () => {
     await fs.mkdir(path.join(root, 'manuscript'), { recursive: true })
     await fs.writeFile(path.join(root, 'manuscript/one.md'), 'Once upon a time.\n')
     await fs.writeFile(path.join(root, 'notes/x.md'), NOTE)
-    reviews = createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } })
+    reviews = createReviewStore({
+      events: {
+        changed: () => undefined,
+        fileWritten: () => undefined,
+        chatStatus: () => undefined
+      }
+    })
     before = await snapshot()
   })
 

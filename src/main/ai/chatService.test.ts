@@ -13,7 +13,9 @@ import type { ChatEvent, ChatRequest } from '../../shared/ai'
 
 const CHAT = '11111111-1111-4111-8111-111111111111'
 const newReviews = (): ReviewStore =>
-  createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } })
+  createReviewStore({
+    events: { changed: () => undefined, fileWritten: () => undefined, chatStatus: () => undefined }
+  })
 const local: ProviderConfig = { provider: 'local', apiKey: null, baseUrl: 'http://localhost:1/v1' }
 const resolveLocal = async (): Promise<ProviderConfig> => local
 

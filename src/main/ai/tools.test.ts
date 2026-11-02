@@ -34,7 +34,13 @@ function runner(): ToolRunner {
   return createToolRunner({
     root,
     access: createAiAccess(root),
-    reviews: createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } }),
+    reviews: createReviewStore({
+      events: {
+        changed: () => undefined,
+        fileWritten: () => undefined,
+        chatStatus: () => undefined
+      }
+    }),
     chatId: CHAT,
     onChange: (c) => changes.push(c)
   })
@@ -108,7 +114,11 @@ describe('file tools', () => {
   it('propose_edit goes to the review store with the request’s chat id', async () => {
     const access = createAiAccess(root)
     const reviews = createReviewStore({
-      events: { changed() {}, fileWritten() {}, chatStatus() {} }
+      events: {
+        changed: () => undefined,
+        fileWritten: () => undefined,
+        chatStatus: () => undefined
+      }
     })
     const proposeEdit = vi.spyOn(reviews, 'proposeEdit')
     const proposeCreate = vi.spyOn(reviews, 'proposeCreate')
@@ -194,7 +204,13 @@ describe('file tools', () => {
     const r = await createToolRunner({
       root,
       access,
-      reviews: createReviewStore({ events: { changed() {}, fileWritten() {}, chatStatus() {} } }),
+      reviews: createReviewStore({
+        events: {
+          changed: () => undefined,
+          fileWritten: () => undefined,
+          chatStatus: () => undefined
+        }
+      }),
       chatId: CHAT,
       onChange: () => {}
     }).run(call('read_file', { path: 'notes/ideas.md' }))
