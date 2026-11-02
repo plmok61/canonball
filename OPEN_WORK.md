@@ -94,3 +94,4 @@ Work on the Canonball desktop app that isn't done yet. Move items to `COMPLETED_
 
 - [ ] Export to Word, EPUB, PDF (once the decisions above are made)
 - [ ] Windows and Linux builds
+- [ ] **Version control with git.** Use git for project history, for example a snapshot each time the writer accepts an AI change. Needs its own design.
