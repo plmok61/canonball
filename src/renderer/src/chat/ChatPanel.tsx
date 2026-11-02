@@ -304,10 +304,13 @@ export function ChatPanel({
   const rejectAndClose = (): void => {
     if (!prompt || prompt.busy) return
     const { tabId } = prompt
-    const chatId = handles.current.get(tabId)?.chatId() ?? null
+    const handle = handles.current.get(tabId)
+    const chatId = handle?.chatId() ?? null
     setPrompt({ tabId, busy: true })
     void (async () => {
       try {
+        // A reply still streaming could suggest more changes after the reject, so stop it first.
+        if (handle) await handle.settle()
         if (chatId) await window.canonball.rejectChatChanges(root, chatId)
       } catch (e) {
         addError(message(e))

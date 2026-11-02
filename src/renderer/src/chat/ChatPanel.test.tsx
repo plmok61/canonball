@@ -377,6 +377,26 @@ it('closing a tab with waiting changes asks first; Reject them rejects that chat
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
+it('Reject them stops the reply and waits for it before rejecting', async () => {
+  const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
+  render(panel({ reviewState: waitingOnA }))
+  await waitFor(() => expect(tabNames()).toEqual(['Mara’s family', 'Harbor timeline']))
+  await within(shownTab()).findByText('who are her parents')
+  const req = await sendMessage(api, 'and her brother?')
+  fire({ requestId: req.requestId, kind: 'delta', text: 'Ilan' })
+  fireEvent.click(screen.getByRole('button', { name: 'Close Mara’s family' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Reject them' }))
+  await waitFor(() => expect(api.cancelChat).toHaveBeenCalledWith(req.requestId))
+  await act(async () => {
+    await Promise.resolve()
+  })
+  // The reply hasn't stopped yet, so it could still suggest changes.
+  expect(api.rejectChatChanges).not.toHaveBeenCalled()
+  fire({ requestId: req.requestId, kind: 'done', stopped: true })
+  await waitFor(() => expect(api.rejectChatChanges).toHaveBeenCalledWith('/p', A))
+  await waitFor(() => expect(tabNames()).toEqual(['Harbor timeline']))
+})
+
 it('Keep waiting closes without rejecting; Cancel keeps the tab', async () => {
   const api = stub({ chats: summaries, threads, tabs: { open: [A, B], active: A } })
   render(panel({ reviewState: waitingOnA }))
