@@ -3,8 +3,9 @@ import { AccessDenied } from '../aiAccess'
 import type { AiAccess } from '../aiAccess'
 import { isPlainObject } from './adapter'
 import type { ToolCall, ToolResult, ToolSpec } from './adapter'
-import { ProposalError } from './proposals'
-import type { EditSpec, ProposalStore } from './proposals'
+import { ProposalError } from './edits'
+import type { EditSpec } from './edits'
+import type { ProposalStore } from './proposals'
 import type { Proposal } from '../../shared/proposals'
 
 const READ_CAP = 100_000

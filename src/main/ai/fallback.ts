@@ -4,7 +4,7 @@
  * Pure: it creates no proposals itself.
  */
 import type { AiAccess } from '../aiAccess'
-import type { EditSpec } from './proposals'
+import type { EditSpec } from './edits'
 
 export const FALLBACK_BUDGET = 24_000
 
