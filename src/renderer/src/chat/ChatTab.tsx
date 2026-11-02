@@ -77,15 +77,16 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
   const [view, setView] = useState<View>({ thread: null, saved: false })
   const [loading, setLoading] = useState(chatId !== null)
   const [streaming, setStreaming] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  /** The error line; each problem once, shown together. */
+  const [errors, setErrors] = useState<readonly string[]>([])
   const [input, setInput] = useState('')
   const [undoing, setUndoing] = useState<ReadonlySet<string>>(new Set())
 
   const alive = useRef(true)
   const viewRef = useRef(view)
   const activeRef = useRef<string | null>(null)
-  /** The request whose startChat has been sent to main (it can be cancelled there). */
-  const startedRef = useRef<string | null>(null)
+  /** True while a send waits for the writer's typing to save. */
+  const sendingRef = useRef(false)
   const saveChain = useRef<Promise<void>>(Promise.resolve())
   const sentAt = useRef(0)
   /** Runs when the active reply finishes cleanly. */
@@ -93,6 +94,8 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
   /** settle() calls waiting for the active reply to finish. */
   const finishWaiters = useRef<(() => void)[]>([])
   const undoingRef = useRef(new Set<string>())
+  /** The error each path's last Undo put on the error line. */
+  const undoErrors = useRef(new Map<string, string>())
   const latest = useRef({ onSaved, onBusyChange, reviewState })
   useEffect(() => {
     latest.current = { onSaved, onBusyChange, reviewState }
@@ -104,7 +107,13 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
   }
 
   const addError = (text: string): void => {
-    if (alive.current) setError((prev) => (prev && prev !== text ? `${prev} ${text}` : text))
+    if (alive.current) setErrors((prev) => (prev.includes(text) ? prev : [...prev, text]))
+  }
+  const removeError = (text: string): void => {
+    if (alive.current) setErrors((prev) => prev.filter((t) => t !== text))
+  }
+  const clearErrors = (): void => {
+    setErrors([])
   }
 
   /** Saves run one after another so an older copy never lands last. */
@@ -126,7 +135,6 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
   const finish = (requestId: string, failure: string | null, stopped = false): void => {
     if (activeRef.current !== requestId) return
     activeRef.current = null
-    startedRef.current = null
     const onDone = onDoneRef.current
     onDoneRef.current = null
     try {
@@ -151,12 +159,8 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
     }
   }
 
-  /** Cancels a reply at once. One that main hasn't been told about yet just ends here. */
+  /** Cancels a reply at once. */
   const cancel = (id: string): void => {
-    if (startedRef.current !== id) {
-      finish(id, null, true)
-      return
-    }
     window.canonball.cancelChat(id).catch((e) => finish(id, message(e)))
   }
 
@@ -209,10 +213,8 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
       offChat()
       offReview()
       const id = activeRef.current
-      const started = startedRef.current === id
       activeRef.current = null
-      startedRef.current = null
-      if (id && started) void window.canonball.cancelChat(id).catch(() => {})
+      if (id) void window.canonball.cancelChat(id).catch(() => {})
       const waiters = finishWaiters.current
       finishWaiters.current = []
       for (const w of waiters) w()
@@ -255,19 +257,39 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
   const ready = !busy && !loading && chosen !== null
   const canSend = ready && input.trim() !== ''
 
-  /** Sends one user message. `opts.thread` replaces the open thread (a new session). */
-  const sendMessage: SendMessage = (text, opts = {}) => {
-    if (!ready || !chosen || activeRef.current || text.trim() === '') return
+  /**
+   * Sends one user message. `opts.thread` replaces the open thread (a new session).
+   * The writer's unsaved typing is saved first, since the AI reads project files; if that
+   * fails nothing changes: no message is added or saved and nothing is sent.
+   */
+  const sendMessage: SendMessage = async (text, opts = {}) => {
+    if (!ready || !chosen || activeRef.current || sendingRef.current || text.trim() === '') {
+      return false
+    }
+    const model = chosen
+    sendingRef.current = true
+    try {
+      await flushAll()
+    } catch (e) {
+      clearErrors()
+      addError(ownChangesFirst(e))
+      return false
+    } finally {
+      sendingRef.current = false
+    }
+    // The tab closed, or another reply began, while the typing was saving.
+    if (!alive.current || activeRef.current) return false
+
     const now = new Date().toISOString()
     const base = opts.thread ?? viewRef.current.thread ?? newThread(chatTitle(text), now)
     const userMsg: ChatMessage = { role: 'user', content: text, at: now }
     const withUser: ChatThread = { ...base, updatedAt: now, messages: [...base.messages, userMsg] }
     // Turns are taken before the empty reply is added: the last turn must be the writer's.
     const turns = turnsForModel(withUser.messages)
-    const reply: ChatMessage = { role: 'assistant', content: '', at: now, model: chosen }
+    const reply: ChatMessage = { role: 'assistant', content: '', at: now, model }
     const requestId = crypto.randomUUID()
 
-    setError(null)
+    clearErrors()
     const shown = { ...withUser, messages: [...withUser.messages, reply] }
     commit(opts.thread ? { thread: shown, saved: false } : { ...viewRef.current, thread: shown })
     activeRef.current = requestId
@@ -275,31 +297,19 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
     sentAt.current = Date.now()
     setStreaming(requestId)
     save(withUser)
-    const request: ChatRequest = { requestId, chatId: withUser.id, model: chosen, messages: turns }
+    const request: ChatRequest = { requestId, chatId: withUser.id, model, messages: turns }
     if (opts.session) request.session = opts.session
-    void (async () => {
-      // The AI reads project files; the writer's unsaved typing must be on disk first.
-      try {
-        await flushAll()
-      } catch (e) {
-        finish(requestId, ownChangesFirst(e))
-        return
-      }
-      // Stopped, or the tab closed, while the typing was saving.
-      if (activeRef.current !== requestId) return
-      startedRef.current = requestId
-      try {
-        await window.canonball.startChat(request)
-      } catch (e) {
-        finish(requestId, message(e))
-      }
-    })()
+    window.canonball.startChat(request).catch((e) => finish(requestId, message(e)))
+    return true
   }
 
   const send = (): void => {
     if (!canSend) return
-    sendMessage(input, { session: brainstormRequest(viewRef.current.thread) })
-    setInput('')
+    const text = input
+    void sendMessage(text, { session: brainstormRequest(viewRef.current.thread) }).then((sent) => {
+      // Keep anything typed while the send was on its way.
+      if (sent && alive.current) setInput((cur) => (cur === text ? '' : cur))
+    })
   }
 
   const session = useSession({ viewRef, sendMessage, update, startOpen: startSession })
@@ -318,18 +328,25 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
       if (alive.current) setUndoing(new Set(undoingRef.current))
     }
     mark(true)
-    setError(null)
+    // Only this undo's own earlier error goes; other problems stay on the line.
+    const previous = undoErrors.current.get(relPath)
+    if (previous !== undefined) removeError(previous)
+    undoErrors.current.delete(relPath)
+    const fail = (text: string): void => {
+      undoErrors.current.set(relPath, text)
+      addError(text)
+    }
     void (async () => {
       try {
         try {
           await flushAll()
         } catch (e) {
-          addError(ownChangesFirst(e))
+          fail(ownChangesFirst(e))
           return
         }
         await window.canonball.undoAccept(root, relPath)
       } catch (e) {
-        addError(message(e))
+        fail(message(e))
       } finally {
         mark(false)
       }
@@ -342,7 +359,7 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
       if (id) cancel(id)
     },
     hasWaiting: () => {
-      const id = viewRef.current.thread?.id
+      const id = viewRef.current.thread?.id ?? initialChat.current
       if (!id) return false
       return latest.current.reviewState.reviews.some((r) => (r.waitingByChat[id] ?? 0) > 0)
     },
@@ -395,9 +412,9 @@ export const ChatTab = forwardRef<ChatTabHandle, ChatTabProps>(function ChatTab(
         onOpenSettings={onOpenSettings}
         renderChanges={renderChanges}
       />
-      {error && (
+      {errors.length > 0 && (
         <p role="alert" className="cb-chat-error">
-          {error}
+          {errors.join(' ')}
         </p>
       )}
       {session.starting ? (

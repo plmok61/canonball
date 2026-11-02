@@ -207,9 +207,32 @@ it('does not send when the writer’s typing cannot be saved', async () => {
     "Couldn't save your own changes first: disk full"
   )
   expect(api.startChat).not.toHaveBeenCalled()
-  expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
-  await waitFor(() => expect(api.saveChat).toHaveBeenCalledTimes(2))
-  expect(savedThreads(api)[1].messages.map((m) => m.role)).toEqual(['user'])
+  expect(api.saveChat).not.toHaveBeenCalled()
+  expect(box).toHaveValue('hi')
+  expect(within(screen.getByRole('log')).queryByText('hi')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  vi.mocked(flushAll).mockResolvedValue(undefined)
+  fireEvent.keyDown(box, { key: 'Enter' })
+  await waitFor(() => expect(api.startChat).toHaveBeenCalledTimes(1))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(box).toHaveValue('')
+})
+
+it('a session start whose typing cannot be saved keeps the form and its goal', async () => {
+  const api = stub()
+  vi.mocked(flushAll).mockRejectedValue(new Error('disk full'))
+  renderTab({ startSession: true })
+  const form = await screen.findByRole('form', { name: 'Start a brainstorm session' })
+  const goal = within(form).getByLabelText('What do you want to figure out?')
+  fireEvent.change(goal, { target: { value: 'the ship' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Start session' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "Couldn't save your own changes first: disk full"
+  )
+  expect(screen.getByRole('form', { name: 'Start a brainstorm session' })).toBeInTheDocument()
+  expect(goal).toHaveValue('the ship')
+  expect(api.startChat).not.toHaveBeenCalled()
+  expect(api.saveChat).not.toHaveBeenCalled()
 })
 
 it('reports busy changes', async () => {
@@ -491,6 +514,40 @@ it('settle() stops the reply and waits for its save', async () => {
   expect(savedThreads(api)[1].messages.map((m) => m.content)).toEqual(['hi', 'Partial'])
 })
 
+it('settle() finishes the reply itself when main never confirms the cancel', async () => {
+  const api = stub()
+  const { ref } = renderTab()
+  const req = await sendMessage(api, 'hi')
+  fire({ requestId: req.requestId, kind: 'delta', text: 'Partial' })
+  vi.useFakeTimers()
+  try {
+    let settled = false
+    act(() => {
+      void ref.current!.settle().then(() => {
+        settled = true
+      })
+    })
+    expect(api.cancelChat).toHaveBeenCalledWith(req.requestId)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1999)
+    })
+    expect(settled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(settled).toBe(true)
+    expect(api.saveChat).toHaveBeenCalledTimes(2)
+    expect(savedThreads(api)[1].messages.map((m) => m.content)).toEqual(['hi', 'Partial'])
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+    // A late confirmation from main changes nothing.
+    fire({ requestId: req.requestId, kind: 'done', stopped: true })
+    expect(api.saveChat).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('settle() resolves at once when idle', async () => {
   stub()
   const { ref } = renderTab()
@@ -566,6 +623,45 @@ it('hasWaiting() follows this chat’s waiting reviews', async () => {
   expect(ref.current!.hasWaiting()).toBe(false)
   rerender({ reviewState: waiting(req.chatId, 0) })
   expect(ref.current!.hasWaiting()).toBe(false)
+})
+
+it('hasWaiting() still knows its chat when the load failed', async () => {
+  stub()
+  const id = '44444444-4444-4444-8444-444444444444'
+  const { ref } = renderTab({ chatId: id, reviewState: waiting(id) })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Chat not found')
+  expect(ref.current!.chatId()).toBe(id)
+  expect(ref.current!.hasWaiting()).toBe(true)
+})
+
+it('hasWaiting() knows its chat while it is still loading', () => {
+  const api = stub()
+  api.loadChat.mockReturnValue(new Promise(() => {}))
+  const id = '44444444-4444-4444-8444-444444444444'
+  const { ref } = renderTab({ chatId: id, reviewState: waiting(id) })
+  expect(ref.current!.hasWaiting()).toBe(true)
+})
+
+it('a chatStatus event mid-stream keeps both the streamed text and the status', async () => {
+  const api = stub()
+  renderTab()
+  const req = await sendMessage(api, 'update Mara')
+  fire({ requestId: req.requestId, kind: 'delta', text: 'I added' })
+  fire({ requestId: req.requestId, kind: 'change', change: change() })
+  fireReview({
+    kind: 'chatStatus',
+    chatId: req.chatId,
+    relPath: 'canon/mara.md',
+    status: 'accepted'
+  })
+  fire({ requestId: req.requestId, kind: 'delta', text: ' Ilan.' })
+  fire({ requestId: req.requestId, kind: 'done', stopped: false })
+  expect(screen.getByText('I added Ilan.')).toBeInTheDocument()
+  expect(screen.getByText('Accepted')).toBeInTheDocument()
+  await waitFor(() => expect(api.saveChat).toHaveBeenCalledTimes(2))
+  const last = savedThreads(api)[1].messages.at(-1)!
+  expect(last.content).toBe('I added Ilan.')
+  expect(last.changes).toEqual([change({ status: 'accepted' })])
 })
 
 it('a chatStatus event updates its entries without saving', async () => {
@@ -653,6 +749,35 @@ it('a failed Undo shows the error', async () => {
   api.undoAccept.mockRejectedValue(new Error('The file changed since.'))
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('The file changed since.')
+})
+
+it('Undo clears only its own earlier error', async () => {
+  const api = stub()
+  const { rerender } = renderTab()
+  const req = await replyWithChange(api)
+  fireReview({
+    kind: 'chatStatus',
+    chatId: req.chatId,
+    relPath: 'canon/mara.md',
+    status: 'accepted'
+  })
+  rerender({ reviewState: { reviews: [], undoable: ['canon/mara.md'] } })
+  const next = await sendMessage(api, 'and her brother?', 2)
+  api.undoAccept.mockRejectedValueOnce(new Error('The file changed since.'))
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The file changed since.')
+  api.saveChat.mockRejectedValueOnce(new Error('Chat file is unreadable'))
+  fire({ requestId: next.requestId, kind: 'delta', text: 'Ilan is older.' })
+  fire({ requestId: next.requestId, kind: 'done', stopped: false })
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('Chat file is unreadable')
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await waitFor(() => expect(api.undoAccept).toHaveBeenCalledTimes(2))
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).not.toHaveTextContent('The file changed since.')
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent('Chat file is unreadable')
 })
 
 it('the next message tells the model about the change', async () => {

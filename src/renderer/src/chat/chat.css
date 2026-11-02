@@ -207,6 +207,11 @@
   min-height: 0;
 }
 
+/* `display: flex` would otherwise win over the hidden attribute. */
+.cb-chat-tab[hidden] {
+  display: none;
+}
+
 /* Files changed box: sits on the page colour, inside the chat panel's own. */
 .cb-changed {
   margin-top: 6px;

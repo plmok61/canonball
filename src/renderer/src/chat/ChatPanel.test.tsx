@@ -276,6 +276,13 @@ it('switching threads and Brainstorm are disabled while streaming', async () => 
   expect(screen.getByRole('button', { name: 'Start a brainstorm session' })).toBeEnabled()
 })
 
+it('Brainstorm is disabled when no model is chosen', async () => {
+  stub({ status: status({ model: null }) })
+  render(panel())
+  await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue(''))
+  expect(screen.getByRole('button', { name: 'Start a brainstorm session' })).toBeDisabled()
+})
+
 it('Brainstorm opens the session form over the current thread', async () => {
   const api = stub({ chats: summaries, threads })
   render(panel())

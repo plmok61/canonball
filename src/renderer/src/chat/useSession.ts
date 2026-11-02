@@ -15,7 +15,8 @@ export interface SendOptions {
   onDone?(): void
 }
 
-export type SendMessage = (text: string, opts?: SendOptions) => void
+/** Resolves true once the message is sent, false when it wasn't (nothing changed then). */
+export type SendMessage = (text: string, opts?: SendOptions) => Promise<boolean>
 
 interface Options {
   /** Always the latest view. */
@@ -53,8 +54,12 @@ export function useSession({ viewRef, sendMessage, update, startOpen = false }: 
     const goal = raw.trim()
     if (goal === '') return
     const thread = { ...newThread(sessionTitle(goal), new Date().toISOString()), session: { goal } }
-    setStarting(false)
-    latest.current.sendMessage(goal, { thread, session: { goal, phase: 'brainstorm' } })
+    // The form stays open (goal kept) if the message couldn't be sent.
+    void latest.current
+      .sendMessage(goal, { thread, session: { goal, phase: 'brainstorm' } })
+      .then((sent) => {
+        if (sent) setStarting(false)
+      })
   }
 
   const end = (): void => {
@@ -62,7 +67,7 @@ export function useSession({ viewRef, sendMessage, update, startOpen = false }: 
     const session = thread?.session
     if (!thread || !session || session.endedAt !== undefined) return
     const id = thread.id
-    latest.current.sendMessage(END_SESSION_MESSAGE, {
+    void latest.current.sendMessage(END_SESSION_MESSAGE, {
       session: { goal: session.goal, phase: 'end' },
       onDone: () => {
         const t = viewRef.current.thread
