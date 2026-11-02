@@ -34,14 +34,18 @@ interface Props {
   /** Folders to show open; a new array (from the latest action) opens them. */
   expand?: string[]
   drag: DragHandlers
+  /** Files with AI changes waiting for review; their rows get a marker. */
+  reviewPaths?: ReadonlySet<string>
 }
 
 const NO_EXPAND: string[] = []
+const NO_REVIEWS: ReadonlySet<string> = new Set()
 
 /** Everything the rows share. */
 interface Ctx {
   selected: Set<string>
   cut: Set<string>
+  reviews: ReadonlySet<string>
   editing: EditingState
   onEditSubmit(name: string): Promise<string | null>
   onEditCancel(): void
@@ -107,6 +111,10 @@ function Rows({
     ]
       .filter(Boolean)
       .join(' ')
+  const marker = (relPath: string): React.ReactNode =>
+    ctx.reviews.has(relPath) ? (
+      <span className="cb-tree-review" aria-label="Changes waiting" />
+    ) : null
   return (
     <>
       {nodes.map((n) => {
@@ -140,6 +148,7 @@ function Rows({
                     <span>{n.name}</span>
                   </button>
                 )}
+                {marker(n.relPath)}
               </div>
               {open && (
                 <div role="group">
@@ -175,6 +184,7 @@ function Rows({
                   <span>{displayName(n.name)}</span>
                 </button>
               )}
+              {marker(n.relPath)}
             </div>
           </div>
         )
@@ -216,7 +226,8 @@ export function FileTree({
   onEditCancel,
   moves,
   expand = NO_EXPAND,
-  drag
+  drag,
+  reviewPaths = NO_REVIEWS
 }: Props): React.JSX.Element {
   // Holds toggled folders: for top-level means "collapsed", for nested means "expanded".
   const [toggled, setToggled] = useState<Set<string>>(new Set())
@@ -350,6 +361,7 @@ export function FileTree({
     },
     selected: new Set(selection.paths),
     cut: new Set(cutPaths),
+    reviews: reviewPaths,
     editing,
     onEditSubmit,
     onEditCancel,

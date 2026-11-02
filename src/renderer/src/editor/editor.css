@@ -112,3 +112,37 @@
 .cb-status .cb-status-failed {
   color: var(--danger);
 }
+
+.cb-page-scroll[hidden] {
+  display: none;
+}
+
+.cb-editor > .cb-review {
+  flex: 1;
+  height: auto;
+}
+
+.cb-undo-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.cb-undo-button {
+  font: inherit;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cb-undo-error {
+  margin-left: 8px;
+  color: var(--danger);
+}

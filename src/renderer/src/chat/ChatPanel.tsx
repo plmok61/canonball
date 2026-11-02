@@ -9,6 +9,7 @@ import {
   type ChatThread,
   type ModelList
 } from '../../../shared/ai'
+import type { ReviewState } from '../../../shared/reviews'
 import { ChatComposer } from './ChatComposer'
 import { ChatHeader } from './ChatHeader'
 import { hasConnection, message, newThread, parseChoice, type View } from './chatPanelState'
@@ -26,8 +27,14 @@ interface Props {
   aiVersion: number
   onOpenSettings(): void
   /** A file was written because the writer accepted an AI suggestion. */
-  onFileChanged(relPath: string): void
+  onFileChanged?(relPath: string): void
+  /** The project's waiting reviews (used by the tabbed chat panel). */
+  reviewState?: ReviewState
+  /** Open a file with changes waiting in the editor (used by the tabbed chat panel). */
+  onOpenReview?(relPath: string): void
 }
+
+const noFileChanged = (): void => {}
 
 const NO_REPLY = 'No reply came back. Try again or pick another model.'
 /** A Stop click this soon after Send is the second half of a double-click, not a request to stop. */
@@ -37,7 +44,7 @@ export function ChatPanel({
   root,
   aiVersion,
   onOpenSettings,
-  onFileChanged
+  onFileChanged = noFileChanged
 }: Props): React.JSX.Element {
   const [status, setStatus] = useState<AiStatus | null>(null)
   const [models, setModels] = useState<ModelList | null>(null)

@@ -536,3 +536,187 @@ it('Ignore removes the underline', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(editor.state.doc.textContent).toBe('She saw the the cat.')
 })
+
+// ---- Review mode and the undo line ----
+
+const SUMMARY = {
+  relPath: 'canon/mara.md',
+  kind: 'edit' as const,
+  version: 1,
+  waiting: 1,
+  waitingByChat: {}
+}
+const VIEW = {
+  relPath: 'canon/mara.md',
+  kind: 'edit' as const,
+  version: 1,
+  base: 'Hello world\n',
+  spots: [
+    {
+      id: 's0',
+      baseStart: 0,
+      baseEnd: 1,
+      removed: ['Hello world\n'],
+      added: ['Hello there\n'],
+      owners: []
+    }
+  ]
+}
+
+function reviewStub(
+  content = 'Hello world\n'
+): ReturnType<typeof stub> & Record<'getReview' | 'undoAccept', Mock> {
+  const api = stub(content) as ReturnType<typeof stub> & Record<'getReview' | 'undoAccept', Mock>
+  Object.assign(api, {
+    getReview: vi.fn().mockResolvedValue(VIEW),
+    acceptChange: vi.fn().mockResolvedValue(undefined),
+    rejectChange: vi.fn().mockResolvedValue(undefined),
+    undoAccept: vi.fn().mockResolvedValue(undefined)
+  })
+  Element.prototype.scrollIntoView = vi.fn()
+  return api
+}
+
+const mainPage = (): HTMLElement =>
+  document.querySelector('.cb-page .ProseMirror, .cb-page.ProseMirror') as HTMLElement
+
+it('editor shows the review pane and cannot be typed in while a review waits', async () => {
+  reviewStub()
+  const { container } = render(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={SUMMARY}
+      undoable={false}
+    />
+  )
+  expect(await screen.findByText(/AI suggested/)).toBeInTheDocument()
+  await act(async () => {})
+  expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+  expect(screen.queryByRole('toolbar')).toBeNull()
+  expect(screen.getByText('AI suggested 1 change to this file')).toBeInTheDocument()
+})
+
+it('flushes unsaved typing before entering review', async () => {
+  const api = reviewStub()
+  const { rerender, container } = render(
+    <Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable={false} />
+  )
+  const editor = await ready()
+  act(() => {
+    editor.commands.insertContent('typed ')
+  })
+  rerender(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={SUMMARY}
+      undoable={false}
+    />
+  )
+  // Not typeable from the moment the review arrives, even while the flush runs.
+  expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+  expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
+  expect(api.writeDoc).toHaveBeenCalledTimes(1)
+  expect(api.writeDoc.mock.calls[0][2]).toContain('typed')
+  expect(api.writeDoc.mock.invocationCallOrder[0]).toBeLessThan(
+    api.getReview.mock.invocationCallOrder[0]
+  )
+})
+
+it('a failed flush still enters review and says the text is not saved', async () => {
+  const api = reviewStub()
+  const { rerender } = render(
+    <Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable={false} />
+  )
+  const editor = await ready()
+  api.writeDoc.mockRejectedValue(new Error('disk full'))
+  act(() => {
+    editor.commands.insertContent('typed ')
+  })
+  rerender(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={SUMMARY}
+      undoable={false}
+    />
+  )
+  expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
+  expect(screen.getByText('not saved — retrying')).toBeInTheDocument()
+  api.writeDoc.mockResolvedValue({ content: '', mtimeMs: 3 })
+})
+
+it('nothing autosaves while a review is shown', async () => {
+  const api = reviewStub()
+  render(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={SUMMARY}
+      undoable={false}
+    />
+  )
+  await screen.findByText('AI suggested 1 change to this file')
+  await act(async () => {})
+  const el = mainPage() as HTMLElement & { editor?: TipTapEditor }
+  // Even a programmatic change to the hidden editor is not saved.
+  act(() => {
+    el.editor?.commands.insertContent('sneaky ')
+  })
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 900))
+  })
+  expect(api.writeDoc).not.toHaveBeenCalled()
+})
+
+it('leaving review makes the editor editable again', async () => {
+  reviewStub()
+  const { rerender } = render(
+    <Editor
+      root="/p"
+      relPath="canon/mara.md"
+      isProtected={false}
+      review={SUMMARY}
+      undoable={false}
+    />
+  )
+  await screen.findByText('AI suggested 1 change to this file')
+  rerender(
+    <Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable={false} />
+  )
+  await ready()
+  expect(screen.queryByText(/AI suggested/)).toBeNull()
+  expect(screen.getByRole('toolbar')).toBeInTheDocument()
+})
+
+it('undo line disappears once the writer types', async () => {
+  reviewStub()
+  const { rerender } = render(
+    <Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable={false} />
+  )
+  const editor = await ready()
+  expect(screen.queryByText('Changes accepted')).toBeNull()
+  rerender(<Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable />)
+  expect(screen.getByText('Changes accepted')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+  act(() => {
+    editor.commands.insertContent('typed ')
+  })
+  expect(screen.queryByText('Changes accepted')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('clicking Undo calls undoAccept and shows an error in the line', async () => {
+  const api = reviewStub()
+  api.undoAccept.mockRejectedValue(new Error('The file changed since.'))
+  render(<Editor root="/p" relPath="canon/mara.md" isProtected={false} review={null} undoable />)
+  await ready()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await waitFor(() => expect(api.undoAccept).toHaveBeenCalledWith('/p', 'canon/mara.md'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The file changed since.')
+})

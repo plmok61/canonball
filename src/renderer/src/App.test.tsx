@@ -15,13 +15,43 @@ import App from './App'
 import { flushAll } from './editor/saveRegistry'
 import { menuFor } from '../../shared/treeMenuItems'
 
+// The chat panel is rebuilt in a later task; App is tested against the props it hands it.
+const chat = vi.hoisted(() => ({
+  props: null as null | {
+    root: string
+    reviewState?: { reviews: unknown[]; undoable: string[] }
+    onOpenReview?: (relPath: string) => void
+    onOpenSettings(): void
+  }
+}))
+vi.mock('./chat/ChatPanel', () => ({
+  ChatPanel: (props: NonNullable<typeof chat.props>) => {
+    chat.props = props
+    return (
+      <div>
+        <p>Add an AI connection in Settings to start chatting.</p>
+        <button type="button" aria-label="AI settings" onClick={props.onOpenSettings} />
+        <label>
+          Message
+          <textarea />
+        </label>
+      </div>
+    )
+  }
+}))
+
 vi.mock('./editor/saveRegistry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./editor/saveRegistry')>()),
   flushAll: vi.fn()
 }))
 
 import type { MenuCommand } from '../../shared/types'
+import type { ReviewEvent, ReviewState } from '../../shared/reviews'
 let menu: ((cmd: MenuCommand) => void) | null = null
+let reviewHandlers: ((e: ReviewEvent) => void)[] = []
+const emitReview = (e: ReviewEvent): void => {
+  for (const h of [...reviewHandlers]) h(e)
+}
 
 const noProtection = {
   settings: { version: 2 as const, protected: [] as string[] },
@@ -53,7 +83,10 @@ function stub(
   | 'applyProtectionDelta'
   | 'revealEntry'
   | 'confirmDialog'
-  | 'refreshTree',
+  | 'refreshTree'
+  | 'getReviewState'
+  | 'rejectFileChanges'
+  | 'getReview',
   Mock
 > {
   const info = { root: '/p', name: 'p', tree: [], protection: noProtection }
@@ -97,6 +130,18 @@ function stub(
     removeCreated: vi.fn(),
     applyProtectionDelta: vi.fn(),
     revealEntry: vi.fn().mockResolvedValue(undefined),
+    getReviewState: vi.fn().mockResolvedValue({ reviews: [], undoable: [] }),
+    onReviewEvent: vi.fn((handler: (e: ReviewEvent) => void) => {
+      reviewHandlers.push(handler)
+      return () => {
+        reviewHandlers = reviewHandlers.filter((h) => h !== handler)
+      }
+    }),
+    rejectFileChanges: vi.fn().mockResolvedValue(undefined),
+    undoAccept: vi.fn().mockResolvedValue(undefined),
+    getReview: vi.fn().mockResolvedValue(null),
+    acceptChange: vi.fn().mockResolvedValue(undefined),
+    rejectChange: vi.fn().mockResolvedValue(undefined),
     onMenuCommand: vi.fn((handler: (cmd: MenuCommand) => void) => {
       menu = handler
       return () => {
@@ -115,6 +160,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   menu = null
+  reviewHandlers = []
+  chat.props = null
 })
 
 it('renders tree, editor and chat panels', async () => {
@@ -360,7 +407,7 @@ it('does not ask when settings are unreadable', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it('an accepted change refreshes the tree and reloads the open file', async () => {
+it('a written file refreshes the tree and reloads the open file', async () => {
   // jsdom lacks the layout APIs ProseMirror probes.
   Range.prototype.getBoundingClientRect = () => new DOMRect()
   Range.prototype.getClientRects = () =>
@@ -377,7 +424,10 @@ it('an accepted change refreshes the tree and reloads the open file', async () =
       name: 'notes',
       relPath: 'notes',
       kind: 'folder' as const,
-      children: [{ name: 'ideas.md', relPath: 'notes/ideas.md', kind: 'file' as const }]
+      children: [
+        { name: 'ideas.md', relPath: 'notes/ideas.md', kind: 'file' as const },
+        { name: 'other.md', relPath: 'notes/other.md', kind: 'file' as const }
+      ]
     }
   ]
   api.openProject.mockResolvedValue({
@@ -386,37 +436,7 @@ it('an accepted change refreshes the tree and reloads the open file', async () =
     tree: notesTree,
     protection: noProtection
   })
-  const thread = {
-    version: 1,
-    id: '33333333-3333-4333-8333-333333333333',
-    title: 'Notes',
-    createdAt: '2026-10-31T00:00:00.000Z',
-    updatedAt: '2026-10-31T00:00:00.000Z',
-    messages: [
-      { role: 'user', content: 'tidy', at: '2026-10-31T00:00:00.000Z' },
-      {
-        role: 'assistant',
-        content: 'Here.',
-        at: '2026-10-31T00:00:01.000Z',
-        proposals: [
-          {
-            id: '44444444-4444-4444-8444-444444444444',
-            kind: 'edit',
-            relPath: 'notes/ideas.md',
-            before: 'old idea\n',
-            after: 'new idea\n',
-            status: 'pending'
-          }
-        ]
-      }
-    ]
-  }
   const more = window.canonball as unknown as Record<string, Mock>
-  more.listChats.mockResolvedValue([
-    { id: thread.id, title: thread.title, updatedAt: thread.updatedAt }
-  ])
-  more.loadChat.mockResolvedValue(thread)
-  more.applyProposal.mockResolvedValue({ relPath: 'notes/ideas.md' })
   Object.assign(more, {
     readDoc: vi.fn().mockResolvedValue({ content: 'old idea\n', mtimeMs: 1 }),
     writeDoc: vi.fn(),
@@ -428,11 +448,18 @@ it('an accepted change refreshes the tree and reloads the open file', async () =
   fireEvent.click(await screen.findByRole('button', { name: 'ideas' }))
   const page = screen.getByTestId('editor-panel')
   await waitFor(() => expect(page.querySelector('.ProseMirror')).toHaveTextContent('old idea'))
-  const refreshesBefore = more.refreshTree.mock.calls.length
+
+  // Another file: the tree refreshes, the open file is not read again.
+  const reads = more.readDoc.mock.calls.length
+  let refreshesBefore = more.refreshTree.mock.calls.length
+  act(() => emitReview({ kind: 'fileWritten', relPath: 'notes/other.md' }))
+  await waitFor(() => expect(more.refreshTree.mock.calls.length).toBeGreaterThan(refreshesBefore))
+  await act(async () => {})
+  expect(more.readDoc.mock.calls.length).toBe(reads)
 
   more.readDoc.mockResolvedValue({ content: 'new idea\n', mtimeMs: 2 })
-  const chat = screen.getByTestId('chat-panel')
-  fireEvent.click(await within(chat).findByRole('button', { name: 'Accept' }))
+  refreshesBefore = more.refreshTree.mock.calls.length
+  act(() => emitReview({ kind: 'fileWritten', relPath: 'notes/ideas.md' }))
   await waitFor(() => expect(page.querySelector('.ProseMirror')).toHaveTextContent('new idea'))
   expect(more.refreshTree.mock.calls.length).toBeGreaterThan(refreshesBefore)
   expect(more.writeDoc).not.toHaveBeenCalled()
@@ -1184,4 +1211,232 @@ it('a move-drop that moves nothing pushes no history step', async () => {
   act(() => menu!('undo'))
   await act(async () => {})
   expect(api.moveExact).not.toHaveBeenCalled()
+})
+
+// ---- Reviews ----
+
+const ONE = "This file has AI changes waiting. They'll be rejected."
+const MANY = "These files have AI changes waiting. They'll be rejected."
+
+function reviewing(
+  api: ReturnType<typeof actionProject>,
+  paths: string[],
+  kind: 'edit' | 'create' = 'edit'
+): ReviewState {
+  const state: ReviewState = {
+    reviews: paths.map((relPath) => ({ relPath, kind, version: 1, waiting: 1, waitingByChat: {} })),
+    undoable: []
+  }
+  api.getReviewState.mockResolvedValue(state)
+  return state
+}
+
+const VIEW_A = {
+  relPath: 'notes/a.md',
+  kind: 'edit' as const,
+  version: 1,
+  base: 'old\n',
+  spots: [{ id: 's0', baseStart: 0, baseEnd: 1, removed: ['old\n'], added: ['new\n'], owners: [] }]
+}
+
+it('the chat panel gets the review state, and Review opens the file', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const api = actionProject()
+  const state = reviewing(api, ['notes/a.md'])
+  api.getReview.mockResolvedValue(VIEW_A)
+  render(<App />)
+  await waitFor(() => expect(chat.props?.reviewState).toEqual(state))
+  act(() => chat.props!.onOpenReview!('notes/a.md'))
+  expect(await screen.findByText('AI suggested 1 change to this file')).toBeInTheDocument()
+  expect(pathLabel()).toHaveTextContent('notes/a.md')
+  expect(screen.getByText('a').closest('[role="treeitem"]')).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(screen.getByLabelText('Changes waiting')).toBeInTheDocument()
+})
+
+it('a new-file review shows the review pane in place of the editor', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  const api = actionProject()
+  reviewing(api, ['notes/new.md'], 'create')
+  api.getReview.mockResolvedValue({
+    relPath: 'notes/new.md',
+    kind: 'create',
+    version: 1,
+    base: '',
+    spots: [{ id: 's0', baseStart: 0, baseEnd: 0, removed: [], added: ['Fresh.\n'], owners: [] }]
+  })
+  render(<App />)
+  await waitFor(() => expect(chat.props?.reviewState?.reviews).toHaveLength(1))
+  act(() => chat.props!.onOpenReview!('notes/new.md'))
+  expect(await screen.findByText('AI suggested this new file')).toBeInTheDocument()
+  expect(api.getReview).toHaveBeenCalledWith('/p', 'notes/new.md')
+  expect(api.readDoc).not.toHaveBeenCalledWith('notes/new.md')
+  expect(screen.getByTestId('editor-panel').querySelector('.cb-status')).toBeNull()
+  // Rejected: the file never existed, so nothing is open.
+  api.getReviewState.mockResolvedValue({ reviews: [], undoable: [] })
+  act(() => emitReview({ kind: 'changed' }))
+  expect(await screen.findByText('Choose a file from the project')).toBeInTheDocument()
+  expect(api.readDoc).not.toHaveBeenCalledWith('notes/new.md')
+})
+
+it('trashing a file in review warns, rejects, then trashes', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.trashEntries.mockResolvedValue({
+    tree: [folder('canon'), folder('drafts'), folder('notes')],
+    protection: draftsProtected,
+    trashed: [{ id: 't1', from: 'notes/a.md', protectedEntries: [] }]
+  })
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  api.showTreeMenu.mockResolvedValueOnce('trash')
+  await rightClick('Project', 'a')
+  await waitFor(() => expect(api.trashEntries).toHaveBeenCalledWith('/p', ['notes/a.md']))
+  expect(api.confirmDialog).toHaveBeenNthCalledWith(1, { message: ONE, ok: 'Continue' })
+  expect(api.rejectFileChanges).toHaveBeenCalledWith('/p', ['notes/a.md'])
+  expect(api.rejectFileChanges.mock.invocationCallOrder[0]).toBeLessThan(
+    api.trashEntries.mock.invocationCallOrder[0]
+  )
+})
+
+it('cancelling the warning leaves the file and its review alone', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.confirmDialog.mockResolvedValue(false)
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  api.showTreeMenu.mockResolvedValueOnce('trash')
+  await rightClick('Project', 'a')
+  await waitFor(() => expect(api.confirmDialog).toHaveBeenCalledTimes(1))
+  await act(async () => {})
+  expect(api.confirmDialog).toHaveBeenCalledWith({ message: ONE, ok: 'Continue' })
+  expect(api.rejectFileChanges).not.toHaveBeenCalled()
+  expect(api.trashEntries).not.toHaveBeenCalled()
+})
+
+it('declining the trash confirm after the warning rejects nothing', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.confirmDialog.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  api.showTreeMenu.mockResolvedValueOnce('trash')
+  await rightClick('Project', 'a')
+  await waitFor(() => expect(api.confirmDialog).toHaveBeenCalledTimes(2))
+  await act(async () => {})
+  expect(api.rejectFileChanges).not.toHaveBeenCalled()
+  expect(api.trashEntries).not.toHaveBeenCalled()
+})
+
+it('a folder with several files in review uses the plural warning', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md', 'notes/b.md', 'canon/x.md'])
+  api.renameEntry.mockResolvedValue({
+    tree: [folder('canon'), folder('drafts'), folder('ideas', [file('ideas/a.md')])],
+    protection: draftsProtected,
+    move: { from: 'notes', to: 'ideas' }
+  })
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  api.showTreeMenu.mockResolvedValueOnce('rename')
+  await rightClick('Project', 'notes')
+  const box = await screen.findByRole('textbox', { name: 'Name' })
+  fireEvent.change(box, { target: { value: 'ideas' } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+  await waitFor(() => expect(api.renameEntry).toHaveBeenCalledWith('/p', 'notes', 'ideas'))
+  expect(api.confirmDialog).toHaveBeenCalledWith({ message: MANY, ok: 'Continue' })
+  expect(api.rejectFileChanges).toHaveBeenCalledWith('/p', ['notes/a.md', 'notes/b.md'])
+  expect(api.rejectFileChanges.mock.invocationCallOrder[0]).toBeLessThan(
+    api.renameEntry.mock.invocationCallOrder[0]
+  )
+})
+
+it('cancelling the warning on rename keeps the name', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.confirmDialog.mockResolvedValue(false)
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  api.showTreeMenu.mockResolvedValueOnce('rename')
+  await rightClick('Project', 'a')
+  const box = await screen.findByRole('textbox', { name: 'Name' })
+  fireEvent.change(box, { target: { value: 'b' } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+  await waitFor(() => expect(api.confirmDialog).toHaveBeenCalled())
+  await act(async () => {})
+  expect(api.renameEntry).not.toHaveBeenCalled()
+  expect(api.rejectFileChanges).not.toHaveBeenCalled()
+})
+
+it('dragging a file in review warns before moving it; copying does not', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.pasteEntries.mockResolvedValue({
+    tree: actionTree,
+    protection: draftsProtected,
+    created: ['canon/a.md'],
+    moves: [{ from: 'notes/a.md', to: 'canon/a.md' }]
+  })
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  const dragTo = (altKey: boolean): void => {
+    const from = screen.getByRole('button', { name: 'a' }).closest('.cb-row')!
+    const to = screen.getByRole('button', { name: 'canon' }).closest('.cb-row')!
+    const t = dnd()
+    fireEvent.dragStart(from, t)
+    for (const make of [createEvent.dragOver, createEvent.drop]) {
+      const ev = make(to, t)
+      Object.defineProperty(ev, 'altKey', { value: altKey })
+      fireEvent(to, ev)
+    }
+  }
+  dragTo(true)
+  await waitFor(() =>
+    expect(api.pasteEntries).toHaveBeenCalledWith('/p', 'copy', ['notes/a.md'], 'canon')
+  )
+  expect(api.confirmDialog).not.toHaveBeenCalled()
+  dragTo(false)
+  await waitFor(() =>
+    expect(api.pasteEntries).toHaveBeenCalledWith('/p', 'move', ['notes/a.md'], 'canon')
+  )
+  expect(api.confirmDialog).toHaveBeenCalledWith({ message: ONE, ok: 'Continue' })
+  expect(api.rejectFileChanges).toHaveBeenCalledWith('/p', ['notes/a.md'])
+  expect(api.rejectFileChanges.mock.invocationCallOrder[0]).toBeLessThan(
+    api.pasteEntries.mock.invocationCallOrder[1]
+  )
+})
+
+it('protecting a folder with a file in review warns first', async () => {
+  const api = actionProject()
+  reviewing(api, ['notes/a.md'])
+  api.showTreeMenu.mockResolvedValue('protect')
+  render(<App />)
+  await screen.findByLabelText('Changes waiting')
+  await rightClick('Project', 'notes')
+  await waitFor(() =>
+    expect(api.changeProtectionMany).toHaveBeenCalledWith('/p', 'protect', ['notes'])
+  )
+  expect(api.confirmDialog).toHaveBeenCalledWith({ message: ONE, ok: 'Continue' })
+  expect(api.rejectFileChanges.mock.invocationCallOrder[0]).toBeLessThan(
+    api.changeProtectionMany.mock.invocationCallOrder[0]
+  )
+})
+
+it('actions on files with no review do not warn', async () => {
+  const api = actionProject()
+  reviewing(api, ['canon/x.md'])
+  api.trashEntries.mockResolvedValue({
+    tree: [folder('canon'), folder('drafts')],
+    protection: draftsProtected,
+    trashed: [{ id: 't1', from: 'notes', protectedEntries: [] }]
+  })
+  api.showTreeMenu.mockResolvedValueOnce('trash')
+  render(<App />)
+  await waitFor(() => expect(chat.props?.reviewState?.reviews).toHaveLength(1))
+  await rightClick('Project', 'notes')
+  await waitFor(() => expect(api.trashEntries).toHaveBeenCalled())
+  expect(api.confirmDialog).toHaveBeenCalledTimes(1)
+  expect(api.rejectFileChanges).not.toHaveBeenCalled()
 })

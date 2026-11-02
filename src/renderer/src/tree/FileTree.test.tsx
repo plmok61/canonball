@@ -367,3 +367,17 @@ it('a folder hovered for a second expands; leaving cancels', () => {
     vi.useRealTimers()
   }
 })
+
+it('file tree marks files with changes waiting', () => {
+  render(<FileTree {...base} reviewPaths={new Set(['canon/characters.md'])} />)
+  const marker = screen.getByLabelText('Changes waiting')
+  expect(marker).toBeInTheDocument()
+  expect(marker).toHaveClass('cb-tree-review')
+  expect(marker.closest('[role="treeitem"]')).toHaveAttribute('data-path', 'canon/characters.md')
+  expect(screen.getAllByLabelText('Changes waiting')).toHaveLength(1)
+})
+
+it('no marker when nothing is waiting', () => {
+  render(<FileTree {...base} />)
+  expect(screen.queryByLabelText('Changes waiting')).toBeNull()
+})

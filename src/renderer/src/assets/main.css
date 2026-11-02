@@ -251,6 +251,16 @@ body {
   opacity: 0.5;
 }
 
+/* A file with AI changes waiting for review. */
+.cb-tree-review {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent-warn);
+}
+
 .cb-name-editor {
   flex: 1;
   min-width: 0;

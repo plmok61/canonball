@@ -7,6 +7,8 @@ const EMPTY: ReviewState = { reviews: [], undoable: [] }
 export function useReviewState(root: string): ReviewState {
   const [loaded, setLoaded] = useState<{ root: string; state: ReviewState } | null>(null)
   useEffect(() => {
+    // No project open yet.
+    if (!root) return
     let alive = true
     let latest = 0
     const load = (): void => {
