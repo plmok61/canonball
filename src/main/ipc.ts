@@ -28,7 +28,7 @@ import { createSecretStore } from './ai/secrets'
 import { createAiConfig, type AiConfig } from './ai/aiConfig'
 import { deleteChat, listChats, loadChat, saveChat, updateChangeStatus } from './chats'
 import { createChatService, type ChatService } from './ai/chatService'
-import { createReviewStore } from './ai/reviews'
+import { createReviewStore, rejectFilesAfterOp } from './ai/reviews'
 import {
   CHAT_ID_RE,
   CLOUD_PROVIDERS,
@@ -240,7 +240,7 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
       throw new Error('Invalid argument')
     }
     const result = await setProtectedPaths(r, paths)
-    await reviews.rejectFiles(r, paths)
+    await rejectFilesAfterOp(reviews, r, paths)
     return result
   })
   ipcMain.handle('canonball:showTreeMenu', (e, items: unknown) => {
@@ -296,7 +296,7 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
       if (typeof relPath !== 'string' || typeof name !== 'string')
         throw new Error('Invalid argument')
       const result = await renameEntry(r, relPath, name)
-      await reviews.rejectFiles(r, [relPath])
+      await rejectFilesAfterOp(reviews, r, [relPath])
       return result
     }
   )
@@ -312,7 +312,7 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
         throw new Error('Invalid argument')
       }
       const result = await pasteEntries(r, mode, relPaths, destRel)
-      if (mode === 'move') await reviews.rejectFiles(r, relPaths)
+      if (mode === 'move') await rejectFilesAfterOp(reviews, r, relPaths)
       return result
     }
   )
@@ -330,7 +330,8 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
         throw new Error('Invalid argument')
       }
       const result = await moveExact(r, moves, restoreProtected ?? [])
-      await reviews.rejectFiles(
+      await rejectFilesAfterOp(
+        reviews,
         r,
         moves.map((m) => m.from)
       )
@@ -341,7 +342,7 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
     const r = rootArg(root)
     if (!isStringArray(relPaths)) throw new Error('Invalid argument')
     const result = await trashEntries(r, relPaths)
-    await reviews.rejectFiles(r, relPaths)
+    await rejectFilesAfterOp(reviews, r, relPaths)
     return result
   })
   ipcMain.handle('canonball:restoreEntries', (_e, root: unknown, items: unknown) => {
@@ -362,7 +363,7 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
         throw new Error('Invalid argument')
       }
       const result = await changeProtectionMany(r, kind, relPaths)
-      if (kind === 'protect') await reviews.rejectFiles(r, relPaths)
+      if (kind === 'protect') await rejectFilesAfterOp(reviews, r, relPaths)
       return result
     }
   )
@@ -370,7 +371,7 @@ export function registerIpc(grammar: { lint(texts: string[]): Promise<GrammarLin
     const r = rootArg(root)
     if (!isDelta(delta)) throw new Error('Invalid argument')
     const result = await applyProtectionDelta(r, delta)
-    await reviews.rejectFiles(r, result.applied.added)
+    await rejectFilesAfterOp(reviews, r, result.applied.added)
     return result
   })
   ipcMain.handle('canonball:revealEntry', (_e, root: unknown, relPath: unknown) => {

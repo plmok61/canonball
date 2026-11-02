@@ -123,6 +123,26 @@ function translate(oldBase: string[], spots: Spot[], newBase: string[]): Spot[] 
   return out
 }
 
+/**
+ * After a rename, move, trash or protect has already succeeded: rejects the reviews at those
+ * paths. A failure is logged without its message (it may carry file content) and never
+ * turns the op that succeeded into an error.
+ */
+export async function rejectFilesAfterOp(
+  store: Pick<ReviewStore, 'rejectFiles'>,
+  root: string,
+  relPaths: string[]
+): Promise<void> {
+  try {
+    await store.rejectFiles(root, relPaths)
+  } catch (err) {
+    console.error(
+      'Rejecting reviews after a file change failed:',
+      err instanceof Error ? err.name : typeof err
+    )
+  }
+}
+
 export function createReviewStore(deps: {
   access?: (root: string) => AiAccess
   events: ReviewStoreEvents

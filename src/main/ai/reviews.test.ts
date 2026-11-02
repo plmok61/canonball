@@ -5,7 +5,7 @@ import { STALE_REVIEW } from '../../shared/reviews'
 import { AccessDenied } from '../aiAccess'
 import type { AiAccess } from '../aiAccess'
 import { ProposalError } from './edits'
-import { createReviewStore } from './reviews'
+import { createReviewStore, rejectFilesAfterOp } from './reviews'
 import type { ReviewStore } from './reviews'
 
 const ROOT = '/project'
@@ -661,5 +661,27 @@ describe('undo and a newer review', () => {
     expect(v.spots[0]).toMatchObject({ removed: ['c\n'], added: ['C\n'], owners: [C1] })
     await store.accept(ROOT, P, v.version, 'all')
     expect(statuses.at(-1)).toEqual({ chatId: C1, relPath: P, status: 'accepted' })
+  })
+})
+
+describe('the backstop after a file op', () => {
+  it('logs a failed reject without its message and never throws', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const failing = {
+      ...store,
+      rejectFiles: vi.fn().mockRejectedValue(new Error('secret file text'))
+    }
+    await expect(rejectFilesAfterOp(failing, ROOT, [P])).resolves.toBeUndefined()
+    expect(failing.rejectFiles).toHaveBeenCalledWith(ROOT, [P])
+    expect(err).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(err.mock.calls)).not.toContain('secret file text')
+    err.mockRestore()
+  })
+
+  it('rejects the reviews when it can', async () => {
+    disk.set(P, 'a\n')
+    await store.proposeEdit(ROOT, access, C1, P, [{ old_text: 'a', new_text: 'A' }])
+    await rejectFilesAfterOp(store, ROOT, [P])
+    expect(store.state(ROOT).reviews).toEqual([])
   })
 })
