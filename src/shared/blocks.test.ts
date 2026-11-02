@@ -66,10 +66,15 @@ describe('rebaseSpots', () => {
     expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('Intro.\n\nx\n\nYes!\n\nmid\n\nYes.\n\ny\n')
   })
   it('still rebases a spot on the last block after the writer appended a paragraph', () => {
-    const b = splitBlocks('a\n\nb\n\n')
-    const s = findSpots(b, splitBlocks('a\n\nB\n\n'))
-    const moved = splitBlocks('a\n\nb\n\nmore\n')
-    expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('a\n\nB\n\nmore\n')
+    const b = splitBlocks('a\n\nb\n')
+    const s = findSpots(b, splitBlocks('a\n\nB\n'))
+    const moved = splitBlocks('a\n\nb\n\nnew\n')
+    expect(joinBlocks(rebaseSpots(b, s, moved)!)).toBe('a\n\nB\n\nnew\n')
+  })
+  it('gives the added block the separator of the block it replaces', () => {
+    const b = ['a\n\n', 'x']
+    const s = [{ baseStart: 1, baseEnd: 2, removed: ['x'], added: ['y'] }]
+    expect(rebaseSpots(b, s, ['a\n\n', 'x\n\n', 'z\n'])).toEqual(['a\n\n', 'y\n\n', 'z\n'])
   })
   it('still rebases a spot on the first block after the writer added a paragraph at the start', () => {
     const b = splitBlocks('a\n\nb\n')

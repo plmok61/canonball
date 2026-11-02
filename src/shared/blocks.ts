@@ -96,9 +96,15 @@ export function applySpots(
   return out
 }
 
+function trailing(s: string): string {
+  return s.slice(s.trimEnd().length)
+}
+
+// Compared without trailing whitespace: a block at the end of a file gains a
+// blank line when the writer types a paragraph after it.
 function matchesAt(hay: string[], needle: string[], at: number): boolean {
   if (at < 0 || at + needle.length > hay.length) return false
-  return needle.every((b, k) => hay[at + k] === b)
+  return needle.every((b, k) => hay[at + k].trimEnd() === b.trimEnd())
 }
 
 /**
@@ -122,7 +128,16 @@ export function rebaseSpots(oldBase: string[], spots: RawSpot[], newBase: string
     }
     if (hits.length !== 1) return null
     const start = hits[0] + left.length
-    found.push({ start, end: start + s.removed.length, added: s.added })
+    let added = s.added
+    if (s.removed.length > 0 && added.length > 0) {
+      const matched = newBase[start + s.removed.length - 1]
+      const own = s.removed[s.removed.length - 1]
+      if (trailing(matched) !== trailing(own)) {
+        const lastAdded = added[added.length - 1]
+        added = [...added.slice(0, -1), lastAdded.trimEnd() + trailing(matched)]
+      }
+    }
+    found.push({ start, end: start + s.removed.length, added })
   }
   const sorted = [...found].sort((a, b) => a.start - b.start)
   for (let i = 1; i < sorted.length; i++) {
