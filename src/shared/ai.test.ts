@@ -9,7 +9,7 @@ import {
   sessionTitle,
   turnsForModel
 } from './ai'
-import type { Proposal } from './proposals'
+import { parseFileChange, type FileChange } from './changes'
 
 const ID = '123e4567-e89b-12d3-a456-426614174000'
 
@@ -111,6 +111,7 @@ describe('parseChatThread', () => {
 describe('parseChatRequest', () => {
   const ok = {
     requestId: 'req-1',
+    chatId: ID,
     model: { provider: 'anthropic', model: 'claude-x' },
     messages: [{ role: 'user', content: 'hi' }]
   }
@@ -132,44 +133,74 @@ describe('parseChatRequest', () => {
   })
 })
 
-describe('proposals in threads', () => {
-  const prop: Proposal = {
-    id: ID,
-    kind: 'edit',
-    relPath: 'notes/ideas.md',
-    before: 'a',
-    after: 'b',
-    status: 'accepted'
-  }
-  const withProps = (proposals: unknown): Record<string, unknown> =>
+describe('changes in threads', () => {
+  const change: FileChange = { relPath: 'notes/ideas.md', kind: 'edit', status: 'accepted' }
+  const withMsg = (extra: Record<string, unknown>): Record<string, unknown> =>
     thread({
-      messages: [{ role: 'assistant', content: 'Done', at: '2026-10-31T10:00:00.000Z', proposals }]
+      messages: [{ role: 'assistant', content: 'Done', at: '2026-10-31T10:00:00.000Z', ...extra }]
     })
 
-  it('parseChatThread keeps valid proposals and rejects invalid ones', () => {
-    const ok = parseChatThread(withProps([prop]))
-    expect(ok?.messages[0].proposals).toEqual([prop])
-    expect(parseChatThread(withProps([{ ...prop, status: 'maybe' }]))).toBeNull()
-    expect(parseChatThread(withProps('nope'))).toBeNull()
+  it('parseChatThread keeps valid changes and rejects invalid ones', () => {
+    const ok = parseChatThread(withMsg({ changes: [change] }))
+    expect(ok?.messages[0].changes).toEqual([change])
+    expect(parseChatThread(withMsg({ changes: [{ ...change, status: 'maybe' }] }))).toBeNull()
+    expect(parseChatThread(withMsg({ changes: 'nope' }))).toBeNull()
   })
 
-  it('turnsForModel appends proposal notes to assistant turns', () => {
+  it('reads an old proposals array as change entries', () => {
+    const t = parseChatThread(
+      withMsg({
+        proposals: [
+          {
+            id: ID,
+            kind: 'edit',
+            relPath: 'notes/a.md',
+            before: 'a',
+            after: 'b',
+            status: 'failed',
+            error: 'nope'
+          }
+        ]
+      })
+    )
+    expect(t!.messages[0].changes).toEqual([
+      { relPath: 'notes/a.md', kind: 'edit', status: 'failed', error: 'nope' }
+    ])
+    expect('proposals' in t!.messages[0]).toBe(false)
+    expect(parseChatThread(withMsg({ proposals: [{ kind: 'edit' }] }))).toBeNull()
+    expect(parseChatThread(withMsg({ proposals: 'nope' }))).toBeNull()
+  })
+
+  it('rejects an unknown change status', () => {
+    expect(parseFileChange({ relPath: 'a.md', kind: 'edit', status: 'expired' })).toBeNull()
+  })
+
+  it('turnsForModel appends change notes to assistant turns', () => {
     const turns = turnsForModel([
       { role: 'user', content: 'Fix it', at: 'x' },
-      { role: 'assistant', content: 'Done', at: 'x', proposals: [prop] },
+      { role: 'assistant', content: 'Done', at: 'x', changes: [change] },
       { role: 'assistant', content: 'Plain', at: 'x' }
     ])
     expect(turns).toEqual([
       { role: 'user', content: 'Fix it' },
-      { role: 'assistant', content: 'Done\n\n[Suggested an edit to notes/ideas.md: accepted]' },
+      { role: 'assistant', content: 'Done\n\n[Suggested changes to notes/ideas.md: accepted]' },
       { role: 'assistant', content: 'Plain' }
     ])
   })
 })
 
+it('requires a chat id on a chat request', () => {
+  const model = { provider: 'anthropic', model: 'claude-x' }
+  const messages = [{ role: 'user', content: 'hi' }]
+  expect(parseChatRequest({ requestId: 'r', model, messages })).toBeNull()
+  expect(parseChatRequest({ requestId: 'r', chatId: 'nope', model, messages })).toBeNull()
+  expect(parseChatRequest({ requestId: 'r', chatId: ID, model, messages })!.chatId).toBe(ID)
+})
+
 describe('sessions', () => {
   const req = {
     requestId: 'req-1',
+    chatId: ID,
     model: { provider: 'anthropic', model: 'claude-x' },
     messages: [{ role: 'user', content: 'hi' }]
   }

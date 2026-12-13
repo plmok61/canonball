@@ -26,6 +26,8 @@ export interface History {
   redo(): Promise<Step | null>
   /** The step `undo()` would act on, without changing anything. */
   peekUndo(): Step | null
+  /** The step `redo()` would act on, without changing anything. */
+  peekRedo(): Step | null
   canUndo(): boolean
   canRedo(): boolean
   clear(): void
@@ -134,6 +136,7 @@ export function createHistory(
     undo: () => run(undoStack, redoStack, reverse, 'undo'),
     redo: () => run(redoStack, undoStack, reapply, 'redo'),
     peekUndo: () => undoStack[undoStack.length - 1] ?? null,
+    peekRedo: () => redoStack[redoStack.length - 1] ?? null,
     canUndo: () => undoStack.length > 0,
     canRedo: () => redoStack.length > 0,
     clear() {

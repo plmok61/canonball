@@ -1,12 +1,37 @@
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { dirname } from 'path'
 import type { AppSettings } from '../shared/types'
-import { normalizeLocalUrl, parseModelChoice } from '../shared/ai'
+import { CHAT_ID_RE, normalizeLocalUrl, parseModelChoice } from '../shared/ai'
+import type { ChatTabs } from '../shared/reviews'
 
 const THEMES = ['light', 'dark', 'system']
 
 function defaults(): AppSettings {
-  return { lastProjectRoot: null, theme: 'system', ai: { localUrl: null, model: null } }
+  return {
+    lastProjectRoot: null,
+    theme: 'system',
+    ai: { localUrl: null, model: null },
+    chatTabs: {}
+  }
+}
+
+function parseChatTabs(x: unknown): Record<string, ChatTabs> {
+  const out: Record<string, ChatTabs> = {}
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return out
+  for (const [root, v] of Object.entries(x)) {
+    if (!v || typeof v !== 'object') continue
+    const t = v as { open?: unknown; active?: unknown }
+    const open = Array.isArray(t.open)
+      ? [
+          ...new Set(
+            t.open.filter((id): id is string => typeof id === 'string' && CHAT_ID_RE.test(id))
+          )
+        ]
+      : []
+    const active = typeof t.active === 'string' && open.includes(t.active) ? t.active : null
+    out[root] = { open, active }
+  }
+  return out
 }
 
 function parseLocalUrl(x: unknown): string | null {
@@ -26,7 +51,8 @@ export async function loadSettings(file: string): Promise<AppSettings> {
     return {
       lastProjectRoot: typeof raw.lastProjectRoot === 'string' ? raw.lastProjectRoot : null,
       theme: THEMES.includes(raw.theme) ? raw.theme : base.theme,
-      ai: { localUrl: parseLocalUrl(ai.localUrl), model: parseModelChoice(ai.model) }
+      ai: { localUrl: parseLocalUrl(ai.localUrl), model: parseModelChoice(ai.model) },
+      chatTabs: parseChatTabs(raw.chatTabs)
     }
   } catch {
     return defaults()

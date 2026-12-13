@@ -200,68 +200,264 @@
   font: inherit;
 }
 
-/* AI suggestion cards: the card sits on the page colour, inside the chat panel's own. */
-.cb-proposal {
+.cb-chat-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* `display: flex` would otherwise win over the hidden attribute. */
+.cb-chat-tab[hidden] {
+  display: none;
+}
+
+/* Files changed box: sits on the page colour, inside the chat panel's own. */
+.cb-changed {
   margin-top: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
-  overflow: hidden;
+  font-size: 12px;
 }
 
-.cb-proposal-title {
+.cb-changed-list {
   margin: 0;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
+  padding: 0;
+  list-style: none;
+}
+
+.cb-changed-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.cb-changed-head {
   color: var(--text-strong);
-  font-size: 12px;
 }
 
-.cb-diff {
-  max-height: 260px;
-  padding: 4px 0;
-  overflow-y: auto;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.cb-diff > * {
-  display: block;
-  min-height: 1.5em;
-  padding: 0 8px;
-  color: var(--text);
-  text-decoration: none;
-  white-space: pre-wrap;
-}
-
-.cb-diff .cb-diff-add {
-  background: var(--add-bg);
-}
-
-.cb-diff .cb-diff-del {
-  background: var(--del-bg);
-  text-decoration: line-through;
-}
-
-.cb-diff .cb-diff-gap {
+.cb-changed-head span,
+.cb-changed-status {
   color: var(--text-muted);
 }
 
-.cb-proposal-footer {
+.cb-changed-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cb-changed-actions {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.cb-changed-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-strong);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cb-changed-link:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.cb-changed-error {
+  color: var(--accent-warn);
+  overflow-wrap: anywhere;
+}
+
+/* Tab bar: one tab per open chat, then ＋. Scrolls sideways when the tabs don't fit. */
+.cb-tabbar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-chat);
+}
+
+.cb-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.cb-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  padding: 0 4px 0 10px;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.cb-tab-on {
+  background: var(--bg);
+  color: var(--text-strong);
+}
+
+.cb-tab-title {
+  min-width: 0;
+  padding: 7px 0;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cb-tab-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.cb-tab-close,
+.cb-tab-new {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.cb-tab-new {
+  padding: 0 10px;
+}
+
+.cb-tab-close:hover,
+.cb-tab-new:hover {
+  color: var(--text-strong);
+}
+
+.cb-chat-tabpanel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cb-chat-tabpanel[hidden] {
+  display: none;
+}
+
+/* Asked before closing a tab whose chat has changes waiting. */
+.cb-close-prompt {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.cb-close-prompt p {
+  margin: 0 0 6px;
+}
+
+.cb-close-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* History: every chat in the project, newest first. */
+.cb-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50%;
+  padding: 8px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.cb-history-search {
+  font: inherit;
+}
+
+.cb-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cb-history-main {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-top: 1px solid var(--border);
+  gap: 4px;
 }
 
-.cb-proposal-outcome {
+.cb-history-open {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 2px;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cb-history-open:hover {
+  color: var(--text-strong);
+}
+
+.cb-history-delete {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  cursor: pointer;
 }
 
-.cb-proposal-error {
+.cb-history-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 6px;
+  color: var(--text-strong);
+}
+
+.cb-history-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.cb-history-error {
   margin: 0;
+  padding: 0 2px 6px;
   color: var(--accent-warn);
-  font-size: 12px;
+}
+
+.cb-history-empty {
+  margin: 0;
+  color: var(--text-muted);
 }

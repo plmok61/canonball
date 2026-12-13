@@ -1,33 +1,27 @@
----
-name: Style Rules
-description: Anti-pattern rules for AI-generated prose — what to avoid to prevent generic, mechanical writing
-type: feedback
----
+# Style rules
 
-Apply these rules whenever generating prose drafts or dialogue.
+The assistant never writes your book. Sometimes, though, you might ask it for an example: a line of dialogue to show a character's voice, or a short passage to test an idea. When it writes one, in the chat or in a note, it follows these rules.
 
-## Hard Rules (never do these)
+They're here because AI writing tends to fall into the same habits, and those habits make fiction sound generic. Change them to suit your own taste. Delete a rule you disagree with, or add one when you notice a habit you'd like gone.
 
-- **No em dashes** as a pause or emphasis tool. Use commas, periods, or restructure the sentence. One per 500 words maximum, only for genuine interruptions.
-- **No forbidden words:** delve, moreover, furthermore, albeit, indeed, certainly.
-- **No "not X, but Y" constructions.** Make direct statements.
-- **No rhetorical question followed immediately by an answer.** Choose one or the other.
-- **No grouping everything in threes.** Vary between single items, pairs, and longer lists.
-- **No unmotivated metaphors.** Only use comparisons that genuinely clarify meaning. Prefer concrete descriptions.
-- **No bullet points in narrative prose.** Write lists as natural sentences.
-- **No explanatory phrases** like "which was surprising because" or "which showed in her expression." Show through action and dialogue instead.
+## Never
 
-## Strong Preferences
+- **Em dashes** used for a pause or emphasis. Use a comma or a period, or rework the sentence. Keep one for a genuine interruption, at most once in 500 words.
+- **These words:** delve, moreover, furthermore, albeit, indeed, certainly.
+- **"Not this, but that"** constructions. Say the thing directly.
+- **A question answered straight away** by the same speaker. Ask it or answer it, not both.
+- **Everything in threes.** Mix single details, pairs and longer runs.
+- **Comparisons for their own sake.** Use a metaphor only when it makes something clearer. Concrete description usually works better.
+- **Bullet points inside a story.** Turn a list into ordinary sentences.
+- **Explaining the feeling** ("which was surprising because", "which showed in her face"). Show it through what people do and say.
 
-- Avoid formal transition words (moreover, furthermore, however, nevertheless). Use natural sentence flow.
-- Avoid metaphorical clichés: "a symphony of", "a tapestry of", "a testament to", "nestled in", "a delicate balance."
-- Avoid over-polished academic tone. Write with personality and varied sentence structures.
-- Limit bold/italics for emphasis to once per 500 words. Use word choice and sentence structure instead.
-- Avoid dramatic fragments used only for effect. Vary sentence length naturally.
-- Avoid redundant adjective pairs ("dark and brooding", "loud and brash"). Choose the single strongest word.
-- Avoid clichéd romantic gestures. Create specific physical interactions that fit these characters.
-- Write natural dialogue. Avoid self-answering questions and mirror-response patterns.
+## Usually avoid
 
-**Why:** These are common AI writing patterns that make fiction feel generic and mechanical. Sourced from community-compiled research (see `docs/reference/AI-isms-guide.md` and `docs/reference/ai-isms.json`).
-
-**How to apply:** Check this list before writing any prose draft or dialogue. If a sentence triggers one of the hard rules, rewrite it before moving on.
+- Formal linking words like however and nevertheless. Let sentences follow each other naturally.
+- Worn phrases: "a symphony of", "a tapestry of", "a testament to", "nestled in", "a delicate balance".
+- A polished, essay-like tone. Give sentences personality and vary their shape.
+- Bold or italics for emphasis, more than once in 500 words. Let word choice carry it.
+- Short dramatic fragments used only for effect.
+- Paired adjectives that say the same thing twice ("dark and brooding"). Pick the stronger one.
+- Stock romantic gestures. Find something these particular people would do.
+- Dialogue where people echo each other or answer their own questions.

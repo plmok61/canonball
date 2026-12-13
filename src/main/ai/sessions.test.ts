@@ -127,6 +127,10 @@ describe('buildSessionBlock', () => {
     expect(block).toContain('create_note')
     expect(block).not.toContain('canonball-create')
     expect(block.split('Template:\n')[1]).toContain(tpl)
+    expect(block.split('Template:\n')[0]).toContain(
+      'They review each change inside the file and accept or reject it.'
+    )
+    expect(block.split('Template:\n')[0]).not.toContain('card')
     const fb = await build('end', 'fallback')
     expect(fb).toContain('canonball-create')
     expect(fb).not.toContain('create_note')

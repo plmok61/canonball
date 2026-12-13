@@ -1,10 +1,10 @@
 /**
  * Prompt fallback for models without tool calling: packs the readable files into the
  * prompt and filters the model's tagged edit blocks out of its streamed reply.
- * Pure: it creates no proposals itself.
+ * Pure: it makes no changes itself.
  */
 import type { AiAccess } from '../aiAccess'
-import type { EditSpec } from './proposals'
+import type { EditSpec } from './edits'
 
 export const FALLBACK_BUDGET = 24_000
 

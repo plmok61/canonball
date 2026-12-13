@@ -4,6 +4,11 @@ import { ChatPanel } from './chat/ChatPanel'
 import { Editor } from './editor/Editor'
 import { flushAll } from './editor/saveRegistry'
 import { isProtected } from '../../shared/protection'
+import { STATUS_LABEL } from '../../shared/changes'
+import { isAtOrUnder } from '../../shared/fileNames'
+import { ReviewEndedNotice } from './review/ReviewEndedNotice'
+import { ReviewPane } from './review/ReviewPane'
+import { useReviewState } from './review/useReviewState'
 import { SettingsDialog } from './settings/SettingsDialog'
 import { FileTree } from './tree/FileTree'
 import type { Selection } from './tree/selection'
@@ -20,6 +25,14 @@ function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+function inTree(nodes: TreeNode[], relPath: string): boolean {
+  return nodes.some(
+    (n) =>
+      n.relPath === relPath ||
+      (n.children !== undefined && isAtOrUnder(relPath, n.relPath) && inTree(n.children, relPath))
+  )
+}
+
 function App(): React.JSX.Element {
   const { theme, setTheme } = useTheme()
   const [project, setProject] = useState<ProjectInfo | null>(null)
@@ -27,6 +40,15 @@ function App(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  /**
+   * Why the last review of the open file ended undecided, until dismissed. `gone`: the
+   * review state no longer lists the ended review.
+   */
+  const [reviewEnded, setReviewEnded] = useState<{
+    relPath: string
+    error: string
+    gone: boolean
+  } | null>(null)
   const [selection, setSelection] = useState<Selection>({ paths: [], anchor: null })
   const [refreshed, setRefreshed] = useState<{ root: string; tree: TreeNode[] } | null>(null)
   const [protectionState, setProtectionState] = useState<{
@@ -40,6 +62,8 @@ function App(): React.JSX.Element {
   const [aiVersion, setAiVersion] = useState(0)
   // Bumped when an accepted AI change rewrote the open file; the editor reloads on it.
   const [reloadToken, setReloadToken] = useState(0)
+  // A suggested new file opened from the chat; it has no file on disk until it is accepted.
+  const [openedNew, setOpenedNew] = useState<string | null>(null)
   const switching = useRef(false)
   const saving = useRef(false)
 
@@ -152,17 +176,75 @@ function App(): React.JSX.Element {
       : project?.protection
   const sorted = useMemo(() => sortTree(tree ?? []), [tree])
 
-  /** An accepted AI suggestion wrote `relPath`. */
-  const onFileChanged = (relPath: string): void => {
-    if (!project) return
-    const at = project.root
+  const reviewState = useReviewState(root ?? '')
+  const reviewPaths = useMemo(
+    () => new Set(reviewState.reviews.map((r) => r.relPath)),
+    [reviewState]
+  )
+
+  // Main wrote a file (an accepted or undone AI change): show it in the tree and the editor.
+  const selectedRef = useRef(selectedPath)
+  useEffect(() => {
+    selectedRef.current = selectedPath
+  }, [selectedPath])
+  useEffect(() => {
+    if (!root) return
+    return window.canonball.onReviewEvent((e) => {
+      // A review of the file on screen ended undecided: say why, in the file.
+      if (e.kind === 'chatStatus' && e.status === 'failed' && e.relPath === selectedRef.current) {
+        setReviewEnded({ relPath: e.relPath, error: e.error ?? STATUS_LABEL.failed, gone: false })
+      }
+      if (e.kind !== 'fileWritten') return
+      window.canonball
+        .refreshTree()
+        .then((t) => setRefreshed({ root, tree: t }))
+        .catch(() => {
+          // keep the last known tree
+        })
+      if (e.relPath === selectedRef.current) setReloadToken((n) => n + 1)
+    })
+  }, [root])
+
+  // A new file whose review ended without it reaching disk (Reject) is let go of. The
+  // tree is read again first: after an Accept the file is there, just not shown yet.
+  const newGone =
+    root !== undefined &&
+    openedNew !== null &&
+    openedNew === selectedPath &&
+    !reviewState.reviews.some((r) => r.relPath === openedNew) &&
+    !inTree(sorted, openedNew)
+  useEffect(() => {
+    if (!newGone || !root || openedNew === null) return
+    let alive = true
+    const gone = openedNew
     window.canonball
       .refreshTree()
-      .then((t) => setRefreshed({ root: at, tree: t }))
-      .catch(() => {
-        // keep the last known tree
+      .then((t) => {
+        if (!alive) return
+        setRefreshed({ root, tree: t })
+        if (inTree(t, gone)) return
+        setOpenedNew(null)
+        setSelectedPath((p) => (p === gone ? null : p))
+        setSelection((prev) => ({
+          paths: prev.paths.filter((p) => p !== gone),
+          anchor: prev.anchor === gone ? null : prev.anchor
+        }))
       })
-    if (relPath === selectedPath) setReloadToken((n) => n + 1)
+      .catch(() => {
+        // keep showing nothing; the next look tries again
+      })
+    return () => {
+      alive = false
+    }
+  }, [newGone, root, openedNew])
+
+  /** Open a file with changes waiting, as clicking it in the tree does. */
+  const onOpenReview = (relPath: string): void => {
+    setSelection({ paths: [relPath], anchor: relPath })
+    setSelectedPath(relPath)
+    setOpenedNew(
+      reviewState.reviews.some((r) => r.relPath === relPath && r.kind === 'create') ? relPath : null
+    )
   }
 
   const saveProtected = (paths: string[]): void => {
@@ -199,7 +281,8 @@ function App(): React.JSX.Element {
       if (root) setProtectionState({ root, protection: p })
     },
     setError,
-    savingRef: saving
+    savingRef: saving,
+    reviewPaths
   })
 
   useEffect(() => {
@@ -221,6 +304,73 @@ function App(): React.JSX.Element {
       onChanged={() => setAiVersion((v) => v + 1)}
     />
   ) : null
+
+  const selectedReview =
+    selectedPath === null
+      ? null
+      : (reviewState.reviews.find((r) => r.relPath === selectedPath) ?? null)
+
+  // The status arrives before the review state drops the ended review. Once it is gone, a
+  // review listed again at the path is a new one, and the notice goes; so it does when
+  // another file is opened. A new file that never reached disk is let go of, so the notice
+  // stays through the empty panel.
+  if (reviewEnded) {
+    const listed = reviewState.reviews.some((r) => r.relPath === reviewEnded.relPath)
+    if (
+      (listed && reviewEnded.gone) ||
+      (selectedPath !== null && selectedPath !== reviewEnded.relPath)
+    ) {
+      setReviewEnded(null)
+    } else if (!listed && !reviewEnded.gone) {
+      setReviewEnded({ ...reviewEnded, gone: true })
+    }
+  }
+  const endedNotice = reviewEnded ? (
+    <ReviewEndedNotice error={reviewEnded.error} onDismiss={() => setReviewEnded(null)} />
+  ) : null
+
+  /** The editor panel: a new-file review, the file itself, or nothing chosen. */
+  const editorPanel = (at: ProjectInfo): React.JSX.Element => {
+    if (selectedPath === null) {
+      return (
+        <>
+          {endedNotice}
+          <p className="editor-empty">Choose a file from the project</p>
+        </>
+      )
+    }
+    if (selectedReview?.kind === 'create') {
+      return (
+        <ReviewPane
+          key={`${at.root}\0${selectedPath}`}
+          root={at.root}
+          relPath={selectedPath}
+          version={selectedReview.version}
+        />
+      )
+    }
+    // A rejected new file never reached disk; once accepted it shows up in the tree.
+    if (openedNew === selectedPath && !inTree(sorted, selectedPath)) {
+      return (
+        <>
+          {endedNotice}
+          <p className="editor-empty">Choose a file from the project</p>
+        </>
+      )
+    }
+    return (
+      <Editor
+        root={at.root}
+        relPath={selectedPath}
+        isProtected={isProtected((protection ?? at.protection).settings, selectedPath)}
+        reloadToken={reloadToken}
+        review={selectedReview}
+        undoable={reviewState.undoable.some((u) => u.relPath === selectedPath)}
+        reviewEnded={reviewEnded?.error ?? null}
+        onReviewEndedDismiss={() => setReviewEnded(null)}
+      />
+    )
+  }
 
   if (!ready) return <div className="app" />
 
@@ -284,23 +434,13 @@ function App(): React.JSX.Element {
           moves={actions.moves}
           expand={actions.expand}
           drag={actions.drag}
+          reviewPaths={reviewPaths}
         />
         <footer className="cb-tree-footer">
           <ThemePicker value={theme} onChange={setTheme} />
         </footer>
       </aside>
-      <main data-testid="editor-panel">
-        {selectedPath ? (
-          <Editor
-            root={project.root}
-            relPath={selectedPath}
-            isProtected={isProtected((protection ?? project.protection).settings, selectedPath)}
-            reloadToken={reloadToken}
-          />
-        ) : (
-          <p className="editor-empty">Choose a file from the project</p>
-        )}
-      </main>
+      <main data-testid="editor-panel">{editorPanel(project)}</main>
       {dialog}
       {settingsDialog}
       <aside data-testid="chat-panel">
@@ -309,7 +449,8 @@ function App(): React.JSX.Element {
           root={project.root}
           aiVersion={aiVersion}
           onOpenSettings={() => setSettingsOpen(true)}
-          onFileChanged={onFileChanged}
+          reviewState={reviewState}
+          onOpenReview={onOpenReview}
         />
       </aside>
     </div>

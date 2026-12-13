@@ -2,9 +2,12 @@ import {
   CLOUD_PROVIDERS,
   isProviderId,
   type AiStatus,
+  type ChatMessage,
   type ChatThread,
   type ModelChoice
 } from '../../../shared/ai'
+import { statusReaches, type ChangeStatus, type FileChange } from '../../../shared/changes'
+import type { ReviewState } from '../../../shared/reviews'
 
 /** A brand-new thread lives only in memory until its first message is saved. */
 export interface View {
@@ -39,3 +42,41 @@ export function parseChoice(value: string): ModelChoice | null {
 export function hasConnection(s: AiStatus): boolean {
   return s.localUrl !== null || CLOUD_PROVIDERS.some((p) => s.keys[p])
 }
+
+/**
+ * Main decided a change for this chat (and already wrote it to the thread file).
+ * Mirrors main's rule (`statusReaches`): only entries of that review move.
+ * Returns the same messages array when nothing matched.
+ */
+export function applyChatStatus(
+  messages: ChatMessage[],
+  relPath: string,
+  reviewId: string,
+  status: ChangeStatus,
+  error?: string
+): ChatMessage[] {
+  const reaches = (c: FileChange): boolean => statusReaches(c, relPath, reviewId, status)
+  let touched = false
+  const next = messages.map((m) => {
+    if (!m.changes?.some(reaches)) return m
+    touched = true
+    return {
+      ...m,
+      changes: m.changes.map((c) => {
+        if (!reaches(c)) return c
+        const out: FileChange = { relPath: c.relPath, kind: c.kind, status }
+        if (error !== undefined) out.error = error
+        if (c.reviewId !== undefined) out.reviewId = c.reviewId
+        return out
+      })
+    }
+  })
+  return touched ? next : messages
+}
+
+/** True when any review still waits on this chat. */
+export const hasWaitingFor = (reviewState: ReviewState, chatId: string): boolean =>
+  reviewState.reviews.some((r) => (r.waitingByChat[chatId] ?? 0) > 0)
+
+/** The DOM id of a chat tab in the tab bar. */
+export const tabElementId = (tabId: string): string => `cb-chat-tab-${tabId}`

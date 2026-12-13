@@ -16,6 +16,7 @@ beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'canonball-ai-'))
   root = path.join(tmp, 'project')
   await createProject(root, TEMPLATE)
+  await fs.mkdir(path.join(root, path.dirname(CHAPTER)), { recursive: true })
   await fs.writeFile(path.join(root, CHAPTER), CHAPTER_TEXT)
 })
 afterEach(async () => {

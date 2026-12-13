@@ -27,6 +27,8 @@ const MEMORY_INTRO = 'Project memory (how the writer works and wants you to talk
 const STYLE_PATH = 'memory/style_rules.md'
 const NAMES_PATH = 'memory/names_to_avoid.md'
 const MEMORY_FILE_CAP = 20_000
+/** Each template folder's guide for the writer. Not memory and not a session log. */
+export const ABOUT_FILE = 'About this folder.md'
 
 export interface MemoryFile {
   relPath: string
@@ -38,6 +40,7 @@ export async function loadMemory(access: AiAccess): Promise<MemoryFile[]> {
   const out: MemoryFile[] = []
   for (const f of await access.list()) {
     if (!/^memory\/[^/]+\.md$/.test(f.relPath)) continue
+    if (f.relPath === `memory/${ABOUT_FILE}`) continue
     try {
       const { content } = await access.read(f.relPath)
       out.push({ relPath: f.relPath, content: content.slice(0, MEMORY_FILE_CAP) })

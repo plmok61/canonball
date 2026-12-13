@@ -1,15 +1,16 @@
-/** The four file tools. They answer from the access layer; proposals are only made, never applied. */
+/** The four file tools. They answer from the access layer; suggested changes go to the review store and are never written here. */
 import { AccessDenied } from '../aiAccess'
 import type { AiAccess } from '../aiAccess'
 import { isPlainObject } from './adapter'
 import type { ToolCall, ToolResult, ToolSpec } from './adapter'
-import { ProposalError } from './proposals'
-import type { EditSpec, ProposalStore } from './proposals'
-import type { Proposal } from '../../shared/proposals'
+import { ProposalError } from './edits'
+import type { EditSpec } from './edits'
+import type { ReviewStore } from './reviews'
+import type { FileChange } from '../../shared/changes'
 
 const READ_CAP = 100_000
 const SUGGESTED =
-  'Suggested. The writer will see an Accept/Reject card; nothing changes until they accept.'
+  'Suggested. The writer reviews the change inside the file and accepts or rejects it; nothing changes until they accept.'
 const FILE_ERROR = 'Something went wrong with that file.'
 
 export const FILE_TOOLS: ToolSpec[] = [
@@ -103,10 +104,11 @@ function parseEdits(args: Record<string, unknown>): EditSpec[] {
 export function createToolRunner(deps: {
   root: string
   access: AiAccess
-  proposals: ProposalStore
-  onProposal(p: Proposal): void
+  reviews: ReviewStore
+  chatId: string
+  onChange(c: FileChange): void
 }): ToolRunner {
-  const { root, access, proposals, onProposal } = deps
+  const { root, access, reviews, chatId, onChange } = deps
 
   async function execute(call: ToolCall): Promise<string> {
     const { name, args } = call
@@ -127,14 +129,14 @@ export function createToolRunner(deps: {
       }
       case 'propose_edit': {
         const path = str(args, name, 'path')
-        onProposal(await proposals.proposeEdit(root, access, path, parseEdits(args)))
+        onChange(await reviews.proposeEdit(root, access, chatId, path, parseEdits(args)))
         return SUGGESTED
       }
       case 'create_note': {
         let path = str(args, name, 'path')
         const content = str(args, name, 'content')
         if (!path.endsWith('.md')) path += '.md'
-        onProposal(await proposals.proposeCreate(root, access, path, content))
+        onChange(await reviews.proposeCreate(root, access, chatId, path, content))
         return SUGGESTED
       }
       default:

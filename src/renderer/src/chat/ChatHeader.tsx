@@ -2,23 +2,20 @@ import {
   CLOUD_PROVIDERS,
   PROVIDER_LABEL,
   type AiStatus,
-  type ChatSummary,
   type ModelChoice,
   type ModelList,
   type ProviderId
 } from '../../../shared/ai'
-import { Gear } from '../icons'
+import { Clock, Gear } from '../icons'
 
 interface Props {
   status: AiStatus | null
   models: ModelList | null
-  summaries: ChatSummary[]
-  threadValue: string
-  busy: boolean
   canStartSession: boolean
+  historyOpen: boolean
   onChooseModel(value: string): void
-  onChooseThread(id: string): void
   onStartSession(): void
+  onToggleHistory(): void
   onOpenSettings(): void
 }
 
@@ -29,13 +26,11 @@ const choiceValue = (c: ModelChoice): string => `${c.provider}:${c.model}`
 export function ChatHeader({
   status,
   models,
-  summaries,
-  threadValue,
-  busy,
   canStartSession,
+  historyOpen,
   onChooseModel,
-  onChooseThread,
   onStartSession,
+  onToggleHistory,
   onOpenSettings
 }: Props): React.JSX.Element {
   const chosen = status?.model ?? null
@@ -78,19 +73,6 @@ export function ChatHeader({
               </optgroup>
             ))}
           </select>
-          <select
-            aria-label="Chat"
-            value={threadValue}
-            disabled={busy}
-            onChange={(e) => onChooseThread(e.target.value)}
-          >
-            {summaries.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title}
-              </option>
-            ))}
-            <option value="">New chat</option>
-          </select>
         </div>
         <button
           type="button"
@@ -101,6 +83,16 @@ export function ChatHeader({
           onClick={onStartSession}
         >
           Brainstorm
+        </button>
+        <button
+          type="button"
+          className="cb-chat-gear"
+          aria-label="Chat history"
+          title="Chat history"
+          aria-expanded={historyOpen}
+          onClick={onToggleHistory}
+        >
+          <Clock />
         </button>
         <button
           type="button"

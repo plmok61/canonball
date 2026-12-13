@@ -16,7 +16,7 @@ import { ProviderError, rejectsTools } from './errors'
 import { createBlockFilter, packFiles, type FallbackBlock } from './fallback'
 import { buildInstructions, loadMemory, type MemoryFile } from './instructions'
 import { buildSessionBlock } from './sessions'
-import type { ProposalStore } from './proposals'
+import type { ReviewStore } from './reviews'
 import { adapterFor } from './providers'
 import { createToolRunner, FILE_TOOLS, type ToolRunner } from './tools'
 
@@ -26,7 +26,7 @@ const ROUND_LIMIT_NOTE = `\n\n(I stopped after ${MAX_TOOL_ROUNDS} file steps. As
 
 export interface ChatService {
   /**
-   * Emits deltas and proposals, then exactly one `done` or one `error`. A duplicate active id
+   * Emits deltas and file changes, then exactly one `done` or one `error`. A duplicate active id
    * is ignored. With a `root` the model gets the file tools (or the prompt fallback).
    */
   start(req: ChatRequest, root: string | null, send: (e: ChatEvent) => void): void
@@ -49,7 +49,7 @@ interface Round {
 export function createChatService(deps: {
   resolve: AiConfig['resolve']
   fetch: FetchFn
-  proposals: ProposalStore
+  reviews: ReviewStore
   access?: (root: string) => AiAccess
   now?: () => Date
 }): ChatService {
@@ -113,15 +113,16 @@ export function createChatService(deps: {
       if (root === null) {
         await request(buildInstructions({ mode: 'none', memory: [] }), messages, undefined, delta)
       } else {
-        const access = accessFor(root)
+        const access = deps.reviews.overlay(root, accessFor(root))
         const memory = await loadMemory(access)
         if (signal.aborted) return
         const key = `${model.provider}:${model.model}`
         const runner = createToolRunner({
           root,
           access,
-          proposals: deps.proposals,
-          onProposal: (proposal) => emit({ requestId, kind: 'proposal', proposal })
+          reviews: deps.reviews,
+          chatId: req.chatId,
+          onChange: (change) => emit({ requestId, kind: 'change', change })
         })
         const { settings } = await loadProjectProtection(root)
         if (signal.aborted) return

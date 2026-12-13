@@ -42,6 +42,8 @@ interface Options {
   setError(error: string | null): void
   /** App's one-action-at-a-time guard, shared with its other main calls. */
   savingRef: React.RefObject<boolean>
+  /** Files with AI changes waiting; moving, trashing or protecting them rejects those first. */
+  reviewPaths: ReadonlySet<string>
 }
 
 export interface FileActions {
@@ -65,6 +67,8 @@ export interface FileActions {
 const NO_PATHS: string[] = []
 const NO_MOVES: Move[] = []
 const TRASH_DETAIL = 'This includes everything in it.'
+const REVIEW_ONE = "This file has AI changes waiting. They'll be rejected."
+const REVIEW_MANY = "These files have AI changes waiting. They'll be rejected."
 
 function message(e: unknown): string {
   return cleanIpcMessage(e instanceof Error ? e.message : String(e))
@@ -99,6 +103,22 @@ function withAncestors(relPath: string): string[] {
 
 const reversed = (moves: Move[]): Move[] => moves.map((m) => ({ from: m.to, to: m.from })).reverse()
 
+/** Paths an undo (`'undo'`) or redo of `step` moves, trashes or protects. */
+function stepSources(step: Step, dir: 'undo' | 'redo'): string[] {
+  switch (step.kind) {
+    case 'create':
+      return dir === 'undo' ? step.created : []
+    case 'move':
+      return step.moves.map((m) => (dir === 'undo' ? m.to : m.from))
+    case 'trash':
+      return dir === 'redo' ? step.items.map((i) => i.from) : []
+    case 'protect':
+      return dir === 'undo' ? step.delta.removed : step.delta.added
+    case 'removed':
+      return []
+  }
+}
+
 export function useFileActions({
   project,
   tree,
@@ -110,7 +130,8 @@ export function useFileActions({
   setTree,
   setProtection,
   setError,
-  savingRef
+  savingRef,
+  reviewPaths
 }: Options): FileActions {
   const api = window.canonball
   // The clipboard and the history belong to one opened project; a switch (even to the
@@ -227,6 +248,24 @@ export function useFileActions({
     }
   }
 
+  /**
+   * Files in review at or under `targets`, once the writer agreed to reject their
+   * changes: `[]` when there are none, `null` when the writer cancelled.
+   */
+  const confirmReviews = async (targets: string[]): Promise<string[] | null> => {
+    const hit = [...reviewPaths].filter((p) => targets.some((t) => isAtOrUnder(p, t)))
+    if (hit.length === 0) return hit
+    const ok = await api.confirmDialog({
+      message: hit.length === 1 ? REVIEW_ONE : REVIEW_MANY,
+      ok: 'Continue'
+    })
+    return ok ? hit : null
+  }
+
+  const rejectReviews = async (at: string, paths: string[]): Promise<void> => {
+    if (paths.length) await api.rejectFileChanges(at, paths)
+  }
+
   const push = (step: Step): void => {
     if (project) historyFor(project).push(step)
   }
@@ -255,6 +294,13 @@ export function useFileActions({
     fromClip: boolean
   ): Promise<void> =>
     run(paths, async (at) => {
+      if (mode === 'cut') {
+        // An item already in `dest` does not move.
+        const inReview = await confirmReviews(paths.filter((p) => parentOf(p) !== dest))
+        if (!inReview || !live(at)) return
+        await rejectReviews(at, inReview)
+        if (!live(at)) return
+      }
       const r = await api.pasteEntries(at, mode === 'cut' ? 'move' : 'copy', paths, dest)
       if (!live(at)) return
       apply(r)
@@ -322,6 +368,8 @@ export function useFileActions({
     const top = topmost(targets)
     if (top.length === 0) return Promise.resolve()
     return run(top, async (at) => {
+      const inReview = await confirmReviews(top)
+      if (!inReview || !live(at)) return
       const msg =
         top.length === 1
           ? `Move "${shownName(tree, top[0])}" to the Trash?`
@@ -332,7 +380,9 @@ export function useFileActions({
           ? { message: msg, detail: TRASH_DETAIL, ok: 'Move to Trash' }
           : { message: msg, ok: 'Move to Trash' }
       )
-      if (!ok) return
+      if (!ok || !live(at)) return
+      await rejectReviews(at, inReview)
+      if (!live(at)) return
       const r = await api.trashEntries(at, top)
       if (!live(at)) return
       apply(r)
@@ -343,6 +393,12 @@ export function useFileActions({
 
   const protect = (kind: TreeMenuKind, targets: string[]): Promise<void> =>
     run([], async (at) => {
+      if (kind === 'protect') {
+        const inReview = await confirmReviews(topmost(targets))
+        if (!inReview || !live(at)) return
+        await rejectReviews(at, inReview)
+        if (!live(at)) return
+      }
       const r = await api.changeProtectionMany(at, kind, topmost(targets))
       if (!live(at)) return
       setProtection(r.protection)
@@ -391,6 +447,10 @@ export function useFileActions({
           if (!ok) return
         }
       }
+      const inReview = await confirmReviews(stepSources(step, 'undo'))
+      if (!inReview || !live(at)) return
+      await rejectReviews(at, inReview)
+      if (!live(at)) return
       const done = await history.undo()
       if (!done || !live(at)) return
       if (done.kind === 'move') follow(reversed(done.moves))
@@ -401,8 +461,13 @@ export function useFileActions({
   const redo = async (): Promise<void> => {
     if (!project) return
     const history = historyFor(project)
-    if (!history.canRedo()) return
+    const step = history.peekRedo()
+    if (!step) return
     await run(selectedPath ? [selectedPath] : [], async (at) => {
+      const inReview = await confirmReviews(stepSources(step, 'redo'))
+      if (!inReview || !live(at)) return
+      await rejectReviews(at, inReview)
+      if (!live(at)) return
       const done = await history.redo()
       if (!done || !live(at)) return
       if (done.kind === 'move') follow(done.moves)
@@ -566,6 +631,14 @@ export function useFileActions({
             return `Couldn't save your changes, so nothing was renamed: ${message(e)}`
           }
         }
+        const inReview = await confirmReviews([edit.relPath])
+        if (!live(at)) return null
+        if (!inReview) {
+          setEditing(null)
+          return null
+        }
+        await rejectReviews(at, inReview)
+        if (!live(at)) return null
         // For a file, the name has no `.md`; main keeps it.
         const r = await api.renameEntry(at, edit.relPath, name)
         if (!live(at)) return null

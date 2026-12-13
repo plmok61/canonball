@@ -1,4 +1,4 @@
-import { parseProposal, proposalNote, type Proposal } from './proposals'
+import { changeNote, fromLegacyProposal, parseFileChange, type FileChange } from './changes'
 
 export type CloudProvider = 'anthropic' | 'openai' | 'google'
 export type ProviderId = CloudProvider | 'local'
@@ -36,7 +36,7 @@ export interface ChatTurn {
 export interface ChatMessage extends ChatTurn {
   at: string
   model?: ModelChoice
-  proposals?: Proposal[]
+  changes?: FileChange[]
 }
 export interface ChatSession {
   goal: string
@@ -62,6 +62,7 @@ export interface ChatSummary {
 }
 export interface ChatRequest {
   requestId: string
+  chatId: string
   model: ModelChoice
   messages: ChatTurn[]
   session?: SessionRequest
@@ -70,7 +71,7 @@ export type ChatEvent =
   | { requestId: string; kind: 'delta'; text: string }
   | { requestId: string; kind: 'done'; stopped: boolean }
   | { requestId: string; kind: 'error'; message: string }
-  | { requestId: string; kind: 'proposal'; proposal: Proposal }
+  | { requestId: string; kind: 'change'; change: FileChange }
 
 export const CHAT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -132,10 +133,10 @@ export function mergeTurns(turns: ChatTurn[]): ChatTurn[] {
 
 export function turnsForModel(messages: ChatMessage[]): ChatTurn[] {
   return messages.map((m) => {
-    if (m.role !== 'assistant' || !m.proposals || m.proposals.length === 0) {
+    if (m.role !== 'assistant' || !m.changes || m.changes.length === 0) {
       return { role: m.role, content: m.content }
     }
-    const notes = m.proposals.map(proposalNote).join('\n')
+    const notes = m.changes.map(changeNote).join('\n')
     return { role: m.role, content: m.content === '' ? notes : m.content + '\n\n' + notes }
   })
 }
@@ -171,15 +172,17 @@ export function parseChatThread(x: unknown): ChatThread | null {
       if (!model) return null
       msg.model = model
     }
-    if (m.proposals !== undefined) {
-      if (!Array.isArray(m.proposals)) return null
-      const proposals: Proposal[] = []
-      for (const p of m.proposals) {
-        const parsed = parseProposal(p)
+    const raw = m.changes !== undefined ? m.changes : m.proposals
+    if (raw !== undefined) {
+      if (!Array.isArray(raw)) return null
+      const parse = m.changes !== undefined ? parseFileChange : fromLegacyProposal
+      const changes: FileChange[] = []
+      for (const c of raw) {
+        const parsed = parse(c)
         if (!parsed) return null
-        proposals.push(parsed)
+        changes.push(parsed)
       }
-      msg.proposals = proposals
+      msg.changes = changes
     }
     messages.push(msg)
   }
@@ -206,12 +209,13 @@ export function parseChatRequest(x: unknown): ChatRequest | null {
   if (!isRecord(x)) return null
   if (typeof x.requestId !== 'string' || x.requestId === '' || x.requestId.length > REQUEST_ID_MAX)
     return null
+  if (typeof x.chatId !== 'string' || !CHAT_ID_RE.test(x.chatId)) return null
   const model = parseModelChoice(x.model)
   if (!model) return null
   const messages = parseTurns(x.messages)
   if (!messages || messages.length === 0) return null
   if (messages[messages.length - 1].role !== 'user') return null
-  const request: ChatRequest = { requestId: x.requestId, model, messages }
+  const request: ChatRequest = { requestId: x.requestId, chatId: x.chatId, model, messages }
   if (x.session !== undefined) {
     const s = x.session
     if (!isRecord(s) || typeof s.goal !== 'string') return null

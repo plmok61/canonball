@@ -12,7 +12,12 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const defaults = { lastProjectRoot: null, theme: 'system', ai: { localUrl: null, model: null } }
+const defaults = {
+  lastProjectRoot: null,
+  theme: 'system',
+  ai: { localUrl: null, model: null },
+  chatTabs: {}
+}
 
 it('returns defaults when file is missing', async () => {
   expect(await loadSettings(join(dir, 'settings.json'))).toEqual(defaults)
@@ -32,7 +37,8 @@ it('save then load round-trips', async () => {
     ai: {
       localUrl: 'http://localhost:11434/v1',
       model: { provider: 'local' as const, model: 'llama3' }
-    }
+    },
+    chatTabs: {}
   }
   await saveSettings(file, s)
   expect(await loadSettings(file)).toEqual(s)
@@ -64,4 +70,14 @@ it('serializes concurrent updates', async () => {
   const s = await store.load()
   expect(s.theme).toBe('dark')
   expect(s.lastProjectRoot).toBe('/p')
+})
+
+const UUID = '123e4567-e89b-42d3-a456-426614174000'
+it('reads chat tabs per project and drops bad ids', async () => {
+  const file = join(dir, 'settings.json')
+  await writeFile(
+    file,
+    JSON.stringify({ chatTabs: { '/p': { open: [UUID, 'bad'], active: 'bad' } } })
+  )
+  expect((await loadSettings(file)).chatTabs).toEqual({ '/p': { open: [UUID], active: null } })
 })
