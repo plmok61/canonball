@@ -70,7 +70,15 @@ describe('file tools', () => {
   })
 
   it('list_files says so when nothing is visible', async () => {
-    for (const f of ['canon', 'notes', 'outline', 'drafts', 'sessions', 'memory']) {
+    for (const f of [
+      'canon',
+      'notes',
+      'outline',
+      'drafts',
+      'sessions',
+      'memory',
+      'Start here.md'
+    ]) {
       await fs.rm(path.join(root, f), { recursive: true, force: true })
     }
     const r = await runner().run(call('list_files', {}))

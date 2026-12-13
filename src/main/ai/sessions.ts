@@ -6,6 +6,7 @@
 import type { SessionRequest } from '../../shared/ai'
 import type { AiAccess } from '../aiAccess'
 import { FALLBACK_BUDGET, packFiles } from './fallback'
+import { ABOUT_FILE } from './instructions'
 
 export const SESSION_STANCE =
   "This is a brainstorm session. Open doors rather than closing them. Offer several directions, argue for the ones you find most interesting and say why. Ask questions that make the writer commit to a choice. Don't resolve things before the writer does, and don't treat an idea as settled until the writer says it is. You have already read the canon and notes included in these instructions, so build on them, and point out when an idea contradicts them."
@@ -57,7 +58,9 @@ export async function sessionLogs(access: AiAccess): Promise<string[]> {
   return (await access.list())
     .map((f) => f.relPath)
     .filter((p) => /^sessions\/[^/]+\.md$/.test(p))
-    .filter((p) => p !== 'sessions/README.md' && p !== TEMPLATE_REL)
+    .filter(
+      (p) => p !== 'sessions/README.md' && p !== `sessions/${ABOUT_FILE}` && p !== TEMPLATE_REL
+    )
     .sort(numeric)
 }
 

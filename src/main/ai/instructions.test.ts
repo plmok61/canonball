@@ -60,10 +60,14 @@ describe('buildInstructions', () => {
     const memory = await loadMemory(createAiAccess(root))
     const text = buildInstructions({ mode: 'tools', memory })
     expect(text).toContain(MEMORY_INTRO)
-    expect(text).toContain(await template('feedback_tone.md'))
     expect(text.indexOf(await template('user_profile.md'))).toBeGreaterThan(
       text.indexOf(MEMORY_INTRO)
     )
+  })
+
+  it("leaves the folder's guide for the writer out of memory", async () => {
+    const memory = await loadMemory(createAiAccess(root))
+    expect(memory.map((m) => m.relPath)).not.toContain('memory/About this folder.md')
   })
 
   it('caps each memory file at 20,000 characters', async () => {

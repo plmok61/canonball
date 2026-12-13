@@ -81,7 +81,8 @@ describe('splitFrontMatter', () => {
 
 describe('markdown round trip', () => {
   it('preserves front matter byte-for-byte', () => {
-    const text = readFileSync(join(templateDir, 'memory/style_rules.md'), 'utf8')
+    const text =
+      '---\nname: Style Rules\ndescription: Rules for samples\ntype: feedback\n---\n\n# Style rules\n\nNo em dashes.\n'
     const editor = newEditor()
     const doc = loadIntoEditor(editor, text)
     const fenceEnd = text.indexOf('\n---\n', 4) + '\n---\n'.length
